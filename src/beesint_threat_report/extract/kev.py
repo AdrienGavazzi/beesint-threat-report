@@ -50,4 +50,7 @@ async def fetch_kev_feed(client: httpx.AsyncClient, feed_url: str) -> list[dict]
 
 
 def filter_new_entries(entries: list[KevEntry], period_start: datetime, period_end: datetime) -> list[KevEntry]:
-    return [entry for entry in entries if period_start <= entry.date_added <= period_end]
+    # CISA publie une date sans heure (minuit UTC) : comparer des jours, bornes incluses, sinon une
+    # entrée ajoutée le jour du run précédent, après son passage, n'apparaît dans aucun rapport.
+    start, end = period_start.date(), period_end.date()
+    return [entry for entry in entries if start <= entry.date_added.date() <= end]

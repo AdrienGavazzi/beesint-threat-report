@@ -6,7 +6,9 @@ from beesint_threat_report.transform.kpis import ReportKpis, compute_kpis
 
 
 def test_compute_kpis_cold_start_trend_none():
-    cve_df = pl.DataFrame({"cve_id": ["CVE-1", "CVE-2"], "vendor": ["acme", "acme"], "cwe_ids": [["CWE-79"], []]})
+    cve_df = pl.DataFrame(
+        {"cve_id": ["CVE-1", "CVE-2"], "vendor": ["acme", "acme"], "cwe_ids": [["CWE-79"], []]}
+    ).with_columns(cvss_v3_severity=pl.Series(["CRITICAL", "HIGH"]))
     kev_df = pl.DataFrame(
         {
             "cve_id": ["CVE-1"],
@@ -17,20 +19,18 @@ def test_compute_kpis_cold_start_trend_none():
     feodo_df = pl.DataFrame({"ip_address": ["1.1.1.1"], "status": ["online"], "country": ["US"]})
     urlhaus_df = pl.DataFrame({"url": ["http://x"], "url_status": ["online"]})
 
-    kpis = compute_kpis(
-        cve_df, kev_df, feodo_df, urlhaus_df, mean_time_to_kev=5.0, previous_kpis=None, cve_high_count=3
-    )
+    kpis = compute_kpis(cve_df, kev_df, feodo_df, urlhaus_df, mean_time_to_kev=5.0, previous_kpis=None)
 
-    assert kpis.cve_critical_count == 2
+    assert kpis.cve_critical_count == 1
     assert kpis.cve_critical_trend_pct is None
-    assert kpis.cve_high_count == 3
+    assert kpis.cve_high_count == 1
     assert kpis.kev_new_count == 1
     assert kpis.kev_urgent_count == 1
     assert kpis.kev_ransomware_count == 1
     assert kpis.c2_active_count == 1
     assert kpis.malicious_url_count == 1
     assert kpis.top_countries == [{"country": "US", "country_name": "United States", "count": 1}]
-    assert kpis.top_vendors == [{"vendor": "acme", "count": 2}]
+    assert kpis.top_vendors == [{"vendor": "acme", "count": 1}]
     assert {"cwe_id": "CWE-79", "count": 1} in kpis.cwe_distribution
 
 

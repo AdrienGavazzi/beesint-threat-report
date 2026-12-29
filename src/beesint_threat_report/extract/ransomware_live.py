@@ -59,7 +59,7 @@ def _map_group_item(item: dict) -> dict:
         "lineage": item.get("lineage"),
         "description": item.get("description"),
         "is_raas": bool((item.get("type") or {}).get("raas")),
-        "victim_count_lifetime": item.get("_victim_count") or 0,
+        "victim_count_lifetime": item.get("_victim_count") or None,
     }
 
 

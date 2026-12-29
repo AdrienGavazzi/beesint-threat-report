@@ -1206,19 +1206,31 @@ def build_c2_items(top_ips: list[dict]) -> list[dict]:
     ]
 
 
+def defang_url(url: str) -> str:
+    """`https://site.com/a` devient `hxxps://site[.]com/a`."""
+    scheme, sep, rest = url.partition("://")
+    if not sep:
+        scheme, rest = "", url
+    host, slash, path = rest.partition("/")
+    return scheme.replace("http", "hxxp") + sep + host.replace(".", "[.]") + slash + path
+
+
 def build_malicious_url_items(ranked_urlhaus_df: pl.DataFrame) -> list[dict]:
     if ranked_urlhaus_df.height == 0:
         return []
     items = []
     for row in ranked_urlhaus_df.to_dicts():
-        url_full = row["url"]
+        # Adresses neutralisées partout (PDF, page web, JSON public) : jamais un lien qui s'ouvre.
+        url_full = defang_url(row["url"])
         url = url_full
         if len(url) > _URL_TRUNCATE_LEN:
             # "..." ASCII plutôt que le glyphe unicode "…" : absent des webfonts embarqués
             # (Syne/PJS/JetBrains Mono, subsets Latin), provoquerait un fallback système
             # (police interdite, cf. lot 5 "aucune police système de fallback").
             url = url[: _URL_TRUNCATE_LEN - 3] + "..."
-        date_added = row.get("date_added")
+        sources = row.get("sources") or ["urlhaus"]
+        # OpenPhish ne publie aucune date : celle du merge est l'heure du run, pas une information.
+        date_added = row.get("date_added") if "urlhaus" in sources else None
         items.append(
             {
                 "url": url,
@@ -1228,7 +1240,7 @@ def build_malicious_url_items(ranked_urlhaus_df: pl.DataFrame) -> list[dict]:
                 "date_added": date_added.isoformat() if hasattr(date_added, "isoformat") else date_added,
                 # ["urlhaus"] par défaut : lignes construites avant le merge PhishTank (ou runs où
                 # PhishTank est skip/failed) n'ont jamais de colonne "sources" du tout.
-                "sources": row.get("sources") or ["urlhaus"],
+                "sources": sources,
             }
         )
     return items

@@ -59,15 +59,30 @@ def compute_kpis(
     cve_df: pl.DataFrame,
     kev_df: pl.DataFrame,
     feodo_df: pl.DataFrame,
-    urlhaus_df: pl.DataFrame,
+    url_df: pl.DataFrame,
     mean_time_to_kev: float | None,
     previous_kpis: ReportKpis | None,
-    cve_high_count: int = 0,
     threatfox_iocs: list | None = None,
     ransomware_active_groups_count: int = 0,
     ransomware_victim_count: int = 0,
+    untrusted_trends: frozenset[str] = frozenset(),
 ) -> ReportKpis:
-    cve_critical_count = cve_df.height
+    """`untrusted_trends` : familles de chiffres sans comparaison honnête possible avec la semaine
+    passée (source en panne, durée ou définition différente) — tendance laissée à None."""
+
+    def trend(metric: str, current: int, field: str) -> float | None:
+        if metric in untrusted_trends or previous_kpis is None:
+            return None
+        return _trend_pct(current, getattr(previous_kpis, field))
+
+    # Le compte vient de la gravité de chaque CVE, jamais d'un second appel filtré côté serveur :
+    # le filtre NVD ignore les notes attribuées par CISA ou l'éditeur (plus de 9 critiques sur 10).
+    if "cvss_v3_severity" in cve_df.columns:
+        critical_df = cve_df.filter(pl.col("cvss_v3_severity") == "CRITICAL")
+        cve_high_count = cve_df.filter(pl.col("cvss_v3_severity") == "HIGH").height
+    else:
+        critical_df, cve_high_count = cve_df, 0
+    cve_critical_count = critical_df.height
 
     kev_new_count = kev_df.height
     if kev_df.height and "due_date" in kev_df.columns:
@@ -81,7 +96,7 @@ def compute_kpis(
         kev_ransomware_count = 0
 
     c2_active_count = feodo_df.filter(pl.col("status") == "online").height if feodo_df.height else 0
-    malicious_url_count = urlhaus_df.filter(pl.col("url_status") == "online").height if urlhaus_df.height else 0
+    malicious_url_count = url_df.filter(pl.col("url_status") == "online").height if url_df.height else 0
 
     top_countries = [
         {"country": row["country"], "country_name": country_name(row["country"]), "count": row["count"]}
@@ -89,12 +104,12 @@ def compute_kpis(
     ]
     top_vendors = [
         {"vendor": row["vendor"], "count": row["count"]}
-        for row in _top_value_counts(cve_df, "vendor", "count", _TOP_N_AGGREGATES)
+        for row in _top_value_counts(critical_df, "vendor", "count", _TOP_N_AGGREGATES)
     ]
 
-    if cve_df.height and "cwe_ids" in cve_df.columns:
+    if critical_df.height and "cwe_ids" in critical_df.columns:
         cwe_counts = (
-            cve_df.select(pl.col("cwe_ids").explode().alias("cwe_id"))
+            critical_df.select(pl.col("cwe_ids").explode().alias("cwe_id"))
             .filter(pl.col("cwe_id").is_not_null())
             .group_by("cwe_id")
             .agg(pl.len().alias("count"))
@@ -106,16 +121,13 @@ def compute_kpis(
 
     domain_hash_iocs = [i for i in (threatfox_iocs or []) if i.ioc_type in {"domain", "md5_hash", "sha256_hash"}]
     threatfox_malware_families_count = len({i.malware_printable for i in domain_hash_iocs})
-    threatfox_malware_families_trend_pct = _trend_pct(
-        threatfox_malware_families_count,
-        previous_kpis.threatfox_malware_families_count if previous_kpis else None,
+    threatfox_malware_families_trend_pct = trend(
+        "threatfox", threatfox_malware_families_count, "threatfox_malware_families_count"
     )
 
     return ReportKpis(
         cve_critical_count=cve_critical_count,
-        cve_critical_trend_pct=_trend_pct(
-            cve_critical_count, previous_kpis.cve_critical_count if previous_kpis else None
-        ),
+        cve_critical_trend_pct=trend("cve", cve_critical_count, "cve_critical_count"),
         cve_high_count=cve_high_count,
         kev_new_count=kev_new_count,
         kev_urgent_count=kev_urgent_count,
@@ -128,18 +140,13 @@ def compute_kpis(
         cwe_distribution=cwe_distribution,
         threatfox_malware_families_count=threatfox_malware_families_count,
         threatfox_malware_families_trend_pct=threatfox_malware_families_trend_pct,
-        kev_new_trend_pct=_trend_pct(kev_new_count, previous_kpis.kev_new_count if previous_kpis else None),
-        c2_active_trend_pct=_trend_pct(c2_active_count, previous_kpis.c2_active_count if previous_kpis else None),
-        malicious_url_trend_pct=_trend_pct(
-            malicious_url_count, previous_kpis.malicious_url_count if previous_kpis else None
-        ),
+        kev_new_trend_pct=trend("kev", kev_new_count, "kev_new_count"),
+        c2_active_trend_pct=trend("c2", c2_active_count, "c2_active_count"),
+        malicious_url_trend_pct=trend("malicious_url", malicious_url_count, "malicious_url_count"),
         ransomware_active_groups_count=ransomware_active_groups_count,
-        ransomware_active_groups_trend_pct=_trend_pct(
-            ransomware_active_groups_count,
-            previous_kpis.ransomware_active_groups_count if previous_kpis else None,
+        ransomware_active_groups_trend_pct=trend(
+            "ransomware", ransomware_active_groups_count, "ransomware_active_groups_count"
         ),
         ransomware_victim_count=ransomware_victim_count,
-        ransomware_victim_count_trend_pct=_trend_pct(
-            ransomware_victim_count, previous_kpis.ransomware_victim_count if previous_kpis else None
-        ),
+        ransomware_victim_count_trend_pct=trend("ransomware", ransomware_victim_count, "ransomware_victim_count"),
     )

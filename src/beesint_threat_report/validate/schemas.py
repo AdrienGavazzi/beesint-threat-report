@@ -22,6 +22,7 @@ class NvdCveRecord(BaseModel):
     last_modified_date: datetime
     cvss_v3_score: float | None = None
     cvss_v3_severity: str | None = None
+    cvss_source: str | None = None  # qui a noté : "NVD", "CISA", ou domaine de l'éditeur
     description: str
     cwe_ids: list[str] = []
     vendor: str | None = None
@@ -245,7 +246,7 @@ class RansomwareGroup(BaseModel):
     lineage: str | None = None
     description: str | None = None
     is_raas: bool = False
-    victim_count_lifetime: int = 0
+    victim_count_lifetime: int | None = None  # None = inconnu, jamais affiché comme 0
 
 
 def validate_batch(

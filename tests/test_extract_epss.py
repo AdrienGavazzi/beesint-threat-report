@@ -58,4 +58,20 @@ async def test_fetch_epss_scores_sends_comma_joined_batch_and_explicit_limit():
 
     request = route.calls[0].request
     assert request.url.params["cve"] == "CVE-2021-44228,CVE-2024-3400"
-    assert request.url.params["limit"] == "200"
+    assert request.url.params["limit"] == "100"
+
+
+@pytest.mark.asyncio
+async def test_fetch_epss_scores_splits_large_lists_into_batches():
+    def reply(request):
+        ids = request.url.params["cve"].split(",")
+        data = [{"cve": i, "epss": "0.5", "percentile": "0.9", "date": "2026-12-28"} for i in ids]
+        return httpx.Response(200, json={"status": "OK", "data": data})
+
+    ids = [f"CVE-2026-{n}" for n in range(10000, 10250)]
+    with respx.mock() as mock:
+        route = mock.get(BASE_URL).mock(side_effect=reply)
+        async with httpx.AsyncClient() as client:
+            result = await fetch_epss_scores(client, ids, BASE_URL)
+    assert route.call_count == 3
+    assert len(result) == 250

@@ -35,7 +35,7 @@ def test_build_group_aggregates_defaults_when_group_not_in_profiles():
     period_end = datetime(2026, 7, 18, tzinfo=UTC)
     posts = [_post("unknowngroup", "Retail", "2026-07-16T00:00:00+00:00")]
     result = build_group_aggregates(posts, posts, {}, period_end)
-    assert result[0]["victim_count_lifetime"] == 0
+    assert result[0]["victim_count_lifetime"] is None  # inconnu, pas zéro
     assert result[0]["is_raas"] is False
 
 

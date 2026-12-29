@@ -54,13 +54,34 @@ def build_group_aggregates(
             {
                 "name": display_name_by_group[key],
                 "count": count,
-                "victim_count_lifetime": group.victim_count_lifetime if group else 0,
+                "victim_count_lifetime": group.victim_count_lifetime if group else None,
                 "is_raas": bool(group.is_raas) if group else False,
                 "sparkline_weekly_counts": buckets,
                 "profile_url": f"https://www.ransomware.live/group/{key}",
             }
         )
     return result
+
+
+def build_country_counts(posts_this_week: list[RansomwarePost]) -> dict[str, int]:
+    """Victimes par pays (code ISO 2 lettres). Les victimes publiées sans pays sont comptées à
+    part par l'appelant (total - somme), jamais attribuées à un pays."""
+    counted: dict[str, int] = {}
+    for post in posts_this_week:
+        code = (post.country or "").strip().upper()
+        if len(code) == 2 and code.isalpha():
+            counted[code] = counted.get(code, 0) + 1
+    return dict(sorted(counted.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def build_weekly_victims(posts_last_n_weeks: list[RansomwarePost], period_end: datetime, weeks: int) -> list[int]:
+    """Victimes par tranche de 7 jours, de la plus ancienne à la plus récente."""
+    buckets = [0] * weeks
+    for post in posts_last_n_weeks:
+        idx = _week_bucket_index(post.discovered, period_end, weeks)
+        if idx is not None:
+            buckets[idx] += 1
+    return buckets
 
 
 def build_sector_breakdown(posts_this_week: list[RansomwarePost], n: int = 10) -> list[dict]:

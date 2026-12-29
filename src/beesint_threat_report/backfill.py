@@ -54,7 +54,7 @@ async def backfill(periods_back: int = 8) -> None:
             period_end_str = period_end.strftime("%Y%m%d")
 
             try:
-                nvd_raw = await nvd.fetch_critical_cves(
+                nvd_raw = await nvd.fetch_cves(
                     client,
                     period_start,
                     period_end,

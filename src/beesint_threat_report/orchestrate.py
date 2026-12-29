@@ -78,6 +78,7 @@ _CVE_EMPTY_SCHEMA = {
     "published_date": pl.Datetime,
     "cvss_v3_score": pl.Float64,
     "cvss_v3_severity": pl.Utf8,
+    "cvss_source": pl.Utf8,
     "vendor": pl.Utf8,
     "cwe_ids": pl.List(pl.Utf8),
     "description": pl.Utf8,
@@ -89,6 +90,8 @@ _KEV_EMPTY_SCHEMA = {
     "known_ransomware_campaign_use": pl.Utf8,
     "vendor_project": pl.Utf8,
     "product": pl.Utf8,
+    "vulnerability_name": pl.Utf8,
+    "short_description": pl.Utf8,
 }
 _FEODO_EMPTY_SCHEMA = {
     "ip_address": pl.Utf8,
@@ -110,6 +113,7 @@ _URLHAUS_EMPTY_SCHEMA = {
 # Shodan/Spamhaus/GreyNoise, tout en donnant un signal de distribution ASN réel plutôt que 10
 # lignes à count=1 chacune.
 _ASN_BREAKDOWN_TOP_N = 60
+RANSOMWARE_HISTORY_WEEKS = 12
 
 
 def _records_to_frame(records: list, schema: dict) -> pl.DataFrame:
@@ -149,9 +153,9 @@ def _read_json(base_path: str, storage_options: dict | None, relative_path: str)
     try:
         with fs.open(path, "r") as fh:
             return json.load(fh)
-    except Exception:
-        # objet absent (cold start) — toute erreur S3 ici est traitée comme "absent",
-        # cohérent avec load_previous_snapshot (dégradation, jamais de crash sur lecture manquante)
+    except FileNotFoundError:
+        # Objet absent (cold start) uniquement. Toute autre erreur S3 remonte : la traiter comme
+        # "absent" faisait réécrire runs/index.json avec une seule entrée, historique perdu.
         return None
 
 
@@ -206,13 +210,13 @@ async def _run_nvd_source(
     period_end,
     base_path: str,
     storage_options: dict | None,
-) -> tuple[pl.DataFrame, str, int]:
+) -> tuple[pl.DataFrame, str]:
     try:
         # granularité jour (pas microseconde) — period_end dérive de datetime.now() à
         # chaque run, une clé au timestamp exact ne matcherait jamais deux runs successifs
         # et rendrait le cache inopérant (cf. test d'acceptation 2 "cache chaud").
         key = cache_key(
-            "nvd",
+            "nvd_all",
             {
                 "period_end_date": period_end.date().isoformat(),
                 "window_days": settings.report_window_days,
@@ -221,7 +225,7 @@ async def _run_nvd_source(
         )
         raw = await get_or_fetch(
             key,
-            lambda: nvd.fetch_critical_cves(
+            lambda: nvd.fetch_cves(
                 client,
                 period_start,
                 period_end,
@@ -239,24 +243,10 @@ async def _run_nvd_source(
         if df.height:
             df = validate_cve_frame(df)
 
-        high_key = cache_key(
-            "nvd_high_count",
-            {"period_end_date": period_end.date().isoformat(), "window_days": settings.report_window_days},
-        )
-
-        async def _fetch_high_count():
-            count = await nvd.count_high_severity_cves(
-                client, period_start, period_end, settings.nvd_api_key, settings.nvd_base_url
-            )
-            return [{"total": count}]
-
-        high_raw = await get_or_fetch(high_key, _fetch_high_count, settings.cache_dir, settings.force_refresh)
-        cve_high_count = high_raw[0]["total"] if high_raw else 0
-
-        return df, status, cve_high_count
+        return df, status
     except Exception:
         logger.exception("nvd: échec de la source, run continue en dégradé")
-        return pl.DataFrame(schema=_CVE_EMPTY_SCHEMA), "failed", 0
+        return pl.DataFrame(schema=_CVE_EMPTY_SCHEMA), "failed"
 
 
 async def _run_kev_source(
@@ -330,11 +320,13 @@ async def _run_urlhaus_source(
     base_path: str,
     storage_options: dict | None,
 ) -> tuple[pl.DataFrame, str]:
+    if not settings.threatfox_auth_key:  # une seule clé abuse.ch pour ThreatFox et URLhaus
+        return pl.DataFrame(schema=_URLHAUS_EMPTY_SCHEMA), "skipped:no_auth_key"
     try:
-        key = cache_key("urlhaus", {"feed_url": settings.urlhaus_feed_url})
+        key = cache_key("urlhaus", {"feed_url": settings.urlhaus_feed_url})  # gabarit sans la clé
         raw = await get_or_fetch(
             key,
-            lambda: urlhaus.fetch_urlhaus_online(client, settings.urlhaus_feed_url),
+            lambda: urlhaus.fetch_urlhaus_online(client, settings.urlhaus_feed_url, settings.threatfox_auth_key),
             settings.cache_dir,
             settings.force_refresh,
         )
@@ -347,6 +339,9 @@ async def _run_urlhaus_source(
             previous = diffing.load_previous_snapshot(manifest, "urlhaus", settings)
             df = diffing.diff_snapshots(df, previous, "url")
         return df, status
+    except urlhaus.UrlhausError as exc:
+        logger.error("urlhaus: échec de la source (%s), run continue en dégradé", exc)
+        return pl.DataFrame(schema=_URLHAUS_EMPTY_SCHEMA), f"failed:{exc}"
     except Exception:
         logger.exception("urlhaus: échec de la source, run continue en dégradé")
         return pl.DataFrame(schema=_URLHAUS_EMPTY_SCHEMA), "failed"
@@ -535,7 +530,9 @@ async def _run_ransomware_live_source(
         )
 
         window_raw = ransomware_live.filter_posts_by_window(raw_posts, period_start, period_end)
-        last_n_weeks_raw = ransomware_live.filter_posts_last_n_weeks(raw_posts, period_end)
+        last_n_weeks_raw = ransomware_live.filter_posts_last_n_weeks(
+            raw_posts, period_end, weeks=RANSOMWARE_HISTORY_WEEKS
+        )
 
         posts_this_week, rejected_posts = validate_batch(
             window_raw, RansomwarePost, source="ransomware_live", run_id=run_id
@@ -617,8 +614,8 @@ async def _run_epss_source(
     base_path: str,
     storage_options: dict | None,
 ) -> tuple[dict[str, dict], str]:
-    """N'appelle EPSS QUE sur les CVE déjà retenus (critiques top-N + KEV de ce run), jamais sur
-    un feed complet — même principe "top-N déjà réduit" que Shodan/Spamhaus/GreyNoise."""
+    """Interroge EPSS sur les CVE critiques et KEV de ce run (quelques centaines), jamais sur un
+    feed complet."""
     if not cve_ids:
         return {}, "skipped:no_cve_this_run"
     try:
@@ -658,6 +655,7 @@ def _build_top_cves(
                 # d'arriver telle quelle depuis le JSON NVD.
                 "cvss_score": round(v, 1) if (v := row.get("cvss_v3_score")) is not None else None,
                 "severity": row.get("cvss_v3_severity"),
+                "cvss_source": row.get("cvss_source"),
                 "vendor": row.get("vendor"),
                 "product": None,
                 "cwe": cwe_ids[0] if cwe_ids else None,
@@ -723,6 +721,141 @@ def _build_top_ips(
     return result
 
 
+# Version de la façon de compter. 2 = critiques/élevées toutes notations confondues, liens
+# malveillants URLhaus + OpenPhish (fin 2026). À incrémenter à chaque changement de définition : une
+# tendance n'est affichée que si les deux rapports comparés ont compté pareil.
+COUNTING_VERSION = 2
+
+_MIN_WINDOW_DAYS = 6
+_MAX_WINDOW_DAYS = 35
+
+# Sources dont dépend chaque chiffre du rapport : une source en panne rend le chiffre indisponible,
+# pas égal à zéro.
+_METRIC_SOURCES = {
+    "cve": ("nvd",),
+    "kev": ("kev",),
+    "c2": ("feodo", "threatfox"),
+    "malicious_url": ("urlhaus", "openphish"),
+    "threatfox": ("threatfox",),
+    "ransomware": ("ransomware_live",),
+    "breaches": ("hibp",),
+}
+
+
+def _published_entries(index: list[dict]) -> list[tuple[datetime, dict]]:
+    entries = []
+    for entry in index:
+        if entry.get("status") not in ("success", "partial"):
+            continue
+        try:
+            entries.append((datetime.fromisoformat(entry["period_end"]), entry))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return entries
+
+
+def _resolve_period_start(index: list[dict], period_end: datetime, default_days: int) -> datetime:
+    """Reprend là où le dernier rapport s'est arrêté : une semaine sans run (panne, cron coupé) ne
+    laisse plus de trou. Bornes : au moins 6 jours (un run de test en milieu de semaine ne raccourcit
+    pas le suivant), au plus 35."""
+    ends = [end for end, _ in _published_entries(index) if (period_end - end) >= timedelta(days=_MIN_WINDOW_DAYS)]
+    if not ends:
+        return period_end - timedelta(days=default_days)
+    earliest = period_end - timedelta(days=_MAX_WINDOW_DAYS)
+    if max(ends) < earliest:
+        logger.warning("fenêtre: dernier rapport trop ancien, limitée à %d jours", _MAX_WINDOW_DAYS)
+        return earliest
+    return max(ends)
+
+
+def _previous_weekly_entry(index: list[dict], period_end: datetime) -> dict | None:
+    """Rapport d'il y a une semaine (6 à 8 jours), seul point de comparaison honnête pour une
+    tendance. Le manifest, lui, décrit le dernier run quel que soit son âge."""
+    week = timedelta(days=7)
+    candidates = [
+        (abs((period_end - end) - week), entry)
+        for end, entry in _published_entries(index)
+        if abs((period_end - end) - week) <= timedelta(days=1)
+    ]
+    return min(candidates, key=lambda c: c[0])[1] if candidates else None
+
+
+def _untrusted_trends(
+    sources_status: dict[str, str], previous_entry: dict | None, period_start: datetime, period_end: datetime
+) -> frozenset[str]:
+    if previous_entry is None:
+        return frozenset(_METRIC_SOURCES)
+    previous_status = previous_entry.get("sources_status") or {}
+    untrusted = {
+        metric
+        for metric, sources in _METRIC_SOURCES.items()
+        if any(
+            (sources_status.get(s) == "ok") != (previous_status.get(s) == "ok")
+            or str(sources_status.get(s)).startswith("failed")
+            for s in sources
+        )
+    }
+    if previous_entry.get("counting_version") != COUNTING_VERSION:
+        untrusted |= {"cve", "malicious_url", "c2"}
+    # Compteurs "sur la période" : comparables seulement entre deux périodes de même longueur.
+    try:
+        previous_length = datetime.fromisoformat(previous_entry["period_end"]) - datetime.fromisoformat(
+            previous_entry["period_start"]
+        )
+        same_length = abs(previous_length - (period_end - period_start)) <= timedelta(days=1)
+    except (KeyError, TypeError, ValueError):
+        same_length = False
+    if not same_length:
+        untrusted |= {"cve", "kev", "ransomware", "breaches"}
+    return frozenset(untrusted)
+
+
+def _unavailable_metrics(sources_status: dict[str, str]) -> list[str]:
+    """Chiffres à afficher "N/A" : toutes leurs sources manquent (échec ou clé absente)."""
+    return sorted(
+        metric for metric, sources in _METRIC_SOURCES.items() if all(sources_status.get(s) != "ok" for s in sources)
+    )
+
+
+def _drop_keyed_url_breadcrumb(crumb: dict, _hint: dict) -> dict | None:
+    return None if "/files/exports/" in str(crumb.get("data") or "") else crumb
+
+
+def _alert_failed_sources(sources_status: dict[str, str]) -> None:
+    """Une source en panne n'arrête pas le rapport, mais doit se voir : annotation dans GitHub
+    Actions et message Sentry. Best-effort."""
+    failed = {name: status for name, status in sources_status.items() if status.startswith("failed")}
+    if not failed:
+        return
+    summary = ", ".join(f"{name} ({status})" for name, status in sorted(failed.items()))
+    print(f"::warning title=Sources en panne::{summary}")
+    try:
+        import sentry_sdk
+
+        sentry_sdk.capture_message(f"threat-report: sources en panne: {summary}", level="error")
+    except Exception:
+        logger.debug("alerte Sentry non envoyée", exc_info=True)
+
+
+async def _run_geoloc(client: httpx.AsyncClient, settings: Settings, ip_frame: pl.DataFrame) -> tuple[dict, str]:
+    """Géolocalisation du top _ASN_BREAKDOWN_TOP_N (contient le top 10 affiché)."""
+    if not ip_frame.height:
+        return {}, "ok"
+    try:
+        records = [FeodoIpRecord(**row) for row in ip_frame.select(list(_FEODO_EMPTY_SCHEMA.keys())).to_dicts()]
+        key = cache_key("geoloc", {"ips": sorted(r.ip_address for r in records)})
+        raw = await get_or_fetch(
+            key,
+            lambda: _fetch_geo_wrapped(client, records, settings.ip_api_batch_url),
+            settings.cache_dir,
+            settings.force_refresh,
+        )
+        return (raw[0] if raw else {}), "ok"
+    except Exception as exc:
+        logger.warning("geoloc: échec, pays non renseignés (%s)", type(exc).__name__)
+        return {}, "failed"
+
+
 async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> dict:
     started_at = time.monotonic()
     settings = load_settings()
@@ -731,11 +864,17 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
     if settings.sentry_dsn:
         import sentry_sdk
 
-        sentry_sdk.init(dsn=settings.sentry_dsn, environment=settings.environment)
+        # include_local_variables=False + breadcrumbs filtrées : l'adresse d'export URLhaus contient
+        # la clé abuse.ch, elle ne doit jamais partir chez un tiers.
+        sentry_sdk.init(
+            dsn=settings.sentry_dsn,
+            environment=settings.environment,
+            include_local_variables=False,
+            before_breadcrumb=_drop_keyed_url_breadcrumb,
+        )
 
     run_id = str(uuid4())
     period_end = datetime.now(UTC)
-    period_start = period_end - timedelta(days=settings.report_window_days)
 
     # GITHUB_RUN_ID est fourni automatiquement par tout job GitHub Actions (pas besoin de le
     # déclarer dans le workflow) — remonté jusqu'au backend pour corréler un run interne à son
@@ -748,6 +887,9 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
 
     manifest = _read_json(base_path, storage_options, "manifest.json")
     is_cold_start = manifest is None
+    run_index = _read_json(base_path, storage_options, "runs/index.json") or []
+    period_start = _resolve_period_start(run_index, period_end, settings.report_window_days)
+    previous_entry = _previous_weekly_entry(run_index, period_end)
 
     sources_status: dict[str, str] = {}
 
@@ -755,56 +897,42 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
     # défaut par httpx, ce qui faisait ingérer la page HTML de redirection comme si c'était le
     # flux texte lui-même (root cause du parsing OpenPhish cassé, cf. CLAUDE.md racine).
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-        cve_df, nvd_status, cve_high_count = await _run_nvd_source(
-            client, settings, run_id, period_start, period_end, base_path, storage_options
-        )
-        sources_status["nvd"] = nvd_status
-        sentry_breadcrumb_run_step("extract_nvd", nvd_status)
-
-        kev_df, kev_status = await _run_kev_source(
-            client, settings, run_id, period_start, period_end, base_path, storage_options
-        )
-        sources_status["kev"] = kev_status
-        sentry_breadcrumb_run_step("extract_kev", kev_status)
-
-        feodo_df, feodo_status = await _run_feodo_source(client, settings, run_id, manifest, base_path, storage_options)
-        sources_status["feodo"] = feodo_status
-        sentry_breadcrumb_run_step("extract_feodo", feodo_status)
-
-        urlhaus_df, urlhaus_status = await _run_urlhaus_source(
-            client, settings, run_id, manifest, base_path, storage_options
-        )
-        sources_status["urlhaus"] = urlhaus_status
-        sentry_breadcrumb_run_step("extract_urlhaus", urlhaus_status)
-
-        threatfox_iocs, threatfox_status = await _run_threatfox_source(
-            client, settings, run_id, period_end, base_path, storage_options
-        )
-        sources_status["threatfox"] = threatfox_status
-        sentry_breadcrumb_run_step("extract_threatfox", threatfox_status)
-
-        openphish_entries, openphish_status = await _run_openphish_source(
-            client, settings, run_id, period_end, base_path, storage_options
-        )
-        sources_status["openphish"] = openphish_status
-        sentry_breadcrumb_run_step("extract_openphish", openphish_status)
-
-        hibp_entries, hibp_status = await _run_hibp_source(
-            client, settings, run_id, period_start, period_end, base_path, storage_options
-        )
-        sources_status["hibp"] = hibp_status
-        sentry_breadcrumb_run_step("extract_hibp", hibp_status)
-
+        # Sources indépendantes : lancées ensemble, la durée totale est celle de la plus lente (NVD).
+        # Chaque _run_*_source capture ses propres erreurs, gather() ne peut donc pas en propager.
+        window_args = (client, settings, run_id, period_start, period_end, base_path, storage_options)
+        snapshot_args = (client, settings, run_id, manifest, base_path, storage_options)
+        observed_args = (client, settings, run_id, period_end, base_path, storage_options)
         (
-            ransomware_posts_week,
-            ransomware_posts_6w,
-            ransomware_groups,
-            ransomware_live_status,
-        ) = await _run_ransomware_live_source(
-            client, settings, run_id, period_start, period_end, base_path, storage_options
+            (cve_df, nvd_status),
+            (kev_df, kev_status),
+            (feodo_df, feodo_status),
+            (urlhaus_df, urlhaus_status),
+            (threatfox_iocs, threatfox_status),
+            (openphish_entries, openphish_status),
+            (hibp_entries, hibp_status),
+            (ransomware_posts_week, ransomware_posts_history, ransomware_groups, ransomware_live_status),
+        ) = await asyncio.gather(
+            _run_nvd_source(*window_args),
+            _run_kev_source(*window_args),
+            _run_feodo_source(*snapshot_args),
+            _run_urlhaus_source(*snapshot_args),
+            _run_threatfox_source(*observed_args),
+            _run_openphish_source(*observed_args),
+            _run_hibp_source(*window_args),
+            _run_ransomware_live_source(*window_args),
         )
-        sources_status["ransomware_live"] = ransomware_live_status
-        sentry_breadcrumb_run_step("extract_ransomware_live", ransomware_live_status)
+        for name, status in (
+            ("nvd", nvd_status),
+            ("kev", kev_status),
+            ("feodo", feodo_status),
+            ("urlhaus", urlhaus_status),
+            ("threatfox", threatfox_status),
+            ("openphish", openphish_status),
+            ("hibp", hibp_status),
+            ("ransomware_live", ransomware_live_status),
+        ):
+            sources_status[name] = status
+            sentry_breadcrumb_run_step(f"extract_{name}", status)
 
         ip_frame = merge_threatfox_ip_iocs(feodo_df, threatfox_iocs)
         if ip_frame.height:
@@ -825,7 +953,19 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
         mttk_sample_size = joined.height
         kev_remediation_window_days = mttk.compute_mean_remediation_window_days(kev_df)
 
-        ranked_cves = ranking.rank_top_n_cves(cve_df, n=10) if cve_df.height else cve_df
+        # EPSS AVANT le classement : sur toutes les critiques et les KEV du run (quelques centaines,
+        # par lots de 100), sinon le top 10 est choisi sans savoir ce qui est réellement attaqué.
+        critical_ids = (
+            cve_df.filter(pl.col("cvss_v3_severity") == "CRITICAL")["cve_id"].to_list() if cve_df.height else []
+        )
+        kev_ids = set(kev_df["cve_id"].to_list()) if kev_df.height else set()
+        epss_data, epss_status = await _run_epss_source(
+            client, settings, run_id, sorted({*critical_ids, *kev_ids}), base_path, storage_options
+        )
+        sources_status["epss"] = epss_status
+        sentry_breadcrumb_run_step("extract_epss", epss_status)
+
+        ranked_cves = ranking.rank_top_n_cves(cve_df, n=10, kev_ids=kev_ids, epss=epss_data)
         ranked_ips = ranking.rank_top_n_ips(ip_frame, n=10) if ip_frame.height else ip_frame
         # n=50 (pas 10) : le JSON writer a besoin de jusqu'à 50 lignes pour la pagination frontend
         # (cf. json_writer.py, passthrough non modifié) ; le PDF, lui, doit rester exactement à 10
@@ -837,74 +977,37 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
         # (ranked_ips ci-dessus) reste top-10.
         ranked_ips_for_asn = ranking.rank_top_n_ips(ip_frame, n=_ASN_BREAKDOWN_TOP_N) if ip_frame.height else ip_frame
 
-        # EPSS interrogé uniquement sur les CVE déjà retenus (critiques top-N + KEV de ce run,
-        # dédupliqués) — jamais un feed complet, même principe que Shodan/Spamhaus/GreyNoise.
-        epss_cve_ids = sorted(
-            {
-                *(ranked_cves["cve_id"].to_list() if ranked_cves.height else []),
-                *(kev_df["cve_id"].to_list() if kev_df.height else []),
-            }
-        )
-        epss_data, epss_status = await _run_epss_source(
-            client, settings, run_id, epss_cve_ids, base_path, storage_options
-        )
-        sources_status["epss"] = epss_status
-        sentry_breadcrumb_run_step("extract_epss", epss_status)
-
-        geo: dict[str, dict] = {}
-        ip_list: list[str] = []
-        if ranked_ips.height:
-            ip_records = [
-                FeodoIpRecord(**row) for row in ranked_ips.select(list(_FEODO_EMPTY_SCHEMA.keys())).to_dicts()
-            ]
-            ip_list = [r.ip_address for r in ip_records]
-        if ranked_ips_for_asn.height:
-            # Géoloc élargi (top _ASN_BREAKDOWN_TOP_N, pas le feed complet) — couvre à la fois le
-            # top_ips ci-dessous (top-10 ⊆ ce set élargi) et le breakdown ASN plus bas. Shodan/
-            # Spamhaus/GreyNoise juste après restent sur ip_list (top-10 narrow), jamais ce set.
-            geo_ip_records = [
-                FeodoIpRecord(**row) for row in ranked_ips_for_asn.select(list(_FEODO_EMPTY_SCHEMA.keys())).to_dicts()
-            ]
-            geo_key = cache_key("geoloc", {"ips": sorted(r.ip_address for r in geo_ip_records)})
-            geo_raw = await get_or_fetch(
-                geo_key,
-                lambda: _fetch_geo_wrapped(client, geo_ip_records, settings.ip_api_batch_url),
-                settings.cache_dir,
-                settings.force_refresh,
-            )
-            geo = geo_raw[0] if geo_raw else {}
-
-        # Enrichissement C2 (Shodan InternetDB, Spamhaus DROP/EDROP, GreyNoise) — uniquement sur
-        # ip_list, déjà le top-N post rank_top_n_ips ci-dessus, jamais le feed complet (cf. CDC
-        # "Data source integration rule"). Toujours appelés (même avec ip_list=[]) pour que
-        # sources_status porte une entrée par source quel que soit le cas.
-        shodan_data, shodan_status = await _run_shodan_source(
-            client, settings, run_id, ip_list, base_path, storage_options
-        )
-        sources_status["shodan_internetdb"] = shodan_status
-        sentry_breadcrumb_run_step("extract_shodan_internetdb", shodan_status)
-
-        spamhaus_confirmed, spamhaus_status = await _run_spamhaus_source(
-            client, settings, run_id, ip_list, base_path, storage_options
-        )
-        sources_status["spamhaus_drop"] = spamhaus_status
-        sentry_breadcrumb_run_step("extract_spamhaus_drop", spamhaus_status)
-
-        greynoise_data, greynoise_status = await _run_greynoise_source(
-            client, settings, run_id, ip_list, base_path, storage_options
-        )
-        sources_status["greynoise"] = greynoise_status
-        sentry_breadcrumb_run_step("extract_greynoise", greynoise_status)
-
-        # BreachDirectory (cross-check secondaire, CDC Phase P5) — uniquement sur le domaine de
-        # la breach la plus impactante du run (spotlight = ranked_breaches[0]), jamais sur toutes
-        # les breaches (même principe "top-N déjà réduit" que Shodan/Spamhaus/GreyNoise ci-dessus).
+        ip_list: list[str] = ranked_ips["ip_address"].to_list() if ranked_ips.height else []
         spotlight_domain = ranked_breaches[0].domain if ranked_breaches else None
-        breachdirectory_count, breachdirectory_status = await _run_breachdirectory_source(
-            client, settings, spotlight_domain
+
+        # Enrichissements, lancés ensemble. Shodan/Spamhaus/GreyNoise uniquement sur ip_list (déjà le
+        # top-N, jamais le feed complet, cf. "Data source integration rule") ; toujours appelés, même
+        # avec ip_list=[], pour que sources_status porte une entrée par source. BreachDirectory :
+        # uniquement le domaine de la fuite la plus importante du run.
+        enrich_args = (client, settings, run_id, ip_list, base_path, storage_options)
+        (
+            (geo, geoloc_status),
+            (shodan_data, shodan_status),
+            (spamhaus_confirmed, spamhaus_status),
+            (greynoise_data, greynoise_status),
+            (breachdirectory_count, breachdirectory_status),
+        ) = await asyncio.gather(
+            _run_geoloc(client, settings, ranked_ips_for_asn),
+            _run_shodan_source(*enrich_args),
+            _run_spamhaus_source(*enrich_args),
+            _run_greynoise_source(*enrich_args),
+            _run_breachdirectory_source(client, settings, spotlight_domain),
         )
-        sources_status["breachdirectory"] = breachdirectory_status
-        sentry_breadcrumb_run_step("extract_breachdirectory", breachdirectory_status)
+        for name, status in (
+            ("geoloc", geoloc_status),
+            ("shodan_internetdb", shodan_status),
+            ("spamhaus_drop", spamhaus_status),
+            ("greynoise", greynoise_status),
+            ("breachdirectory", breachdirectory_status),
+        ):
+            sources_status[name] = status
+            sentry_breadcrumb_run_step(f"extract_{name}", status)
+        _alert_failed_sources(sources_status)
 
         source_item_counts: dict[str, int] = {
             "nvd": cve_df.height,
@@ -927,22 +1030,24 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
         )
         ransomware_victim_count = len(ransomware_posts_week)
 
-        previous_kpis = _kpis_from_manifest(manifest)
         report_kpis = kpis_module.compute_kpis(
             cve_df,
             kev_df,
             ip_frame,
-            urlhaus_df,
+            url_frame,
             mean_time_to_kev,
-            previous_kpis,
-            cve_high_count,
-            threatfox_iocs,
-            ransomware_active_groups_count,
-            ransomware_victim_count,
+            _kpis_from_manifest(previous_entry),
+            threatfox_iocs=threatfox_iocs,
+            ransomware_active_groups_count=ransomware_active_groups_count,
+            ransomware_victim_count=ransomware_victim_count,
+            untrusted_trends=_untrusted_trends(sources_status, previous_entry, period_start, period_end),
         )
 
         top_cves = _build_top_cves(ranked_cves, kev_df, epss_data)
-        epss_high_priority_count = sum(1 for c in top_cves if (c.get("epss_score") or 0) > 0.5)
+        # Sur toutes les critiques, pas sur le top 10 (qui plafonnait ce compteur à 10).
+        epss_high_priority_count = sum(
+            1 for cve_id in critical_ids if ((epss_data.get(cve_id) or {}).get("epss_score") or 0) > 0.5
+        )
         top_ips = _build_top_ips(ranked_ips, geo, shodan_data, spamhaus_confirmed, greynoise_data)
         c2_items = build_c2_items(top_ips)
         malicious_url_items = build_malicious_url_items(ranked_urls)
@@ -973,7 +1078,7 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
         # normalisé (cf. ransomware_live.normalize_group_name).
         groups_by_normalized_name = {ransomware_live.normalize_group_name(g.name): g for g in ransomware_groups}
         ransomware_group_rows = build_group_aggregates(
-            ransomware_posts_week, ransomware_posts_6w, groups_by_normalized_name, period_end
+            ransomware_posts_week, ransomware_posts_history, groups_by_normalized_name, period_end
         )
         ransomware_sector_breakdown = build_sector_breakdown(ransomware_posts_week)
         ransomware_watch_context = {
@@ -986,8 +1091,8 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
             "sector_breakdown": ransomware_sector_breakdown,
         }
         breach_items = build_breach_items(ranked_breaches, breachdirectory_count)
-        breaches_new_count = len(breach_items)
-        breaches_total_accounts_exposed = sum(item["pwn_count"] for item in breach_items)
+        breaches_new_count = len(hibp_entries)
+        breaches_total_accounts_exposed = sum(e.pwn_count for e in hibp_entries)
         transform_done_at = time.monotonic()
 
         # load
@@ -1025,10 +1130,7 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
             # append (finalize_manifest_and_index() lit/écrit ce même fichier plus loin dans le
             # run, aucun conflit d'ordre puisque cette lecture ne fait qu'ajouter le point courant
             # en mémoire, jamais d'écriture ici).
-            history_entries = sorted(
-                _read_json(base_path, storage_options, "runs/index.json") or [],
-                key=lambda r: r.get("period_end", ""),
-            )[-7:]
+            history_entries = sorted(run_index, key=lambda r: r.get("period_end", ""))[-7:]
             pdf_context = build_pdf_context(
                 run_id=run_id,
                 period_start=period_start,
@@ -1092,6 +1194,7 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
             threat_type_pool=threat_type_pool_items,
             is_cold_start=is_cold_start,
             ransomware_watch=ransomware_watch_context,
+            unavailable_metrics=_unavailable_metrics(sources_status),
         )
 
         s3_json_key = None
@@ -1236,6 +1339,7 @@ def finalize_manifest_and_index(
         "run_id": run_id,
         "period_start": period_start,
         "period_end": period_end,
+        "counting_version": COUNTING_VERSION,
         "status": status,
         "sources_status": sources_status,
         "source_item_counts": source_item_counts or {},
@@ -1298,7 +1402,11 @@ def main() -> None:
     parser.add_argument("--force-refresh", action="store_true")
     parser.add_argument("--notify-subscribers", action="store_true")
     args = parser.parse_args()
-    asyncio.run(run(force_refresh=args.force_refresh, notify_subscribers=args.notify_subscribers))
+    payload = asyncio.run(run(force_refresh=args.force_refresh, notify_subscribers=args.notify_subscribers))
+    # Lu par l'étape "Healthcheck result" du workflow : un rapport partiel doit aussi alerter.
+    if output_path := os.environ.get("GITHUB_OUTPUT"):
+        with open(output_path, "a", encoding="utf-8") as fh:
+            fh.write(f"report_status={payload['status']}\n")
 
 
 if __name__ == "__main__":

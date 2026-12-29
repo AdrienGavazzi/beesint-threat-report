@@ -1,10 +1,11 @@
+import re
 from datetime import UTC, datetime, timedelta
 
 import boto3
 import httpx
 import pytest
 import respx
-from conftest import load_fixture
+from conftest import FIXTURES_DIR, load_fixture
 from moto.server import ThreadedMotoServer
 
 from beesint_threat_report import orchestrate
@@ -13,7 +14,7 @@ from beesint_threat_report.config import Settings
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 FEODO_URL = "https://feodotracker.abuse.ch/downloads/ipblocklist.json"
-URLHAUS_URL = "https://urlhaus.abuse.ch/downloads/json_online/"
+URLHAUS_URL = re.compile(r"https://urlhaus-api\.abuse\.ch/v2/files/exports/[^/]+/online\.csv")
 IPAPI_URL = "http://ip-api.com/batch"
 THREATFOX_URL = "https://threatfox-api.abuse.ch/api/v1/"
 SHODAN_URL_REGEX = r"https://internetdb\.shodan\.io/.*"
@@ -24,6 +25,8 @@ HIBP_URL = "https://haveibeenpwned.com/api/v3/breaches"
 EPSS_URL = "https://api.first.org/data/v1/epss"
 RANSOMWARE_POSTS_URL = "https://data.ransomware.live/posts.json"
 RANSOMWARE_GROUPS_URL = "https://data.ransomware.live/groups.json"
+
+URLHAUS_CSV = (FIXTURES_DIR / "urlhaus_online.csv").read_text()
 
 BUCKET = "test-threat-report-bucket"
 
@@ -59,7 +62,7 @@ def _s3_client(endpoint):
     )
 
 
-def _settings(tmp_path, endpoint: str, threatfox_auth_key: str | None = None) -> Settings:
+def _settings(tmp_path, endpoint: str, threatfox_auth_key: str | None = "secret-key") -> Settings:
     return Settings(
         storage_backend="s3",
         s3_bucket=BUCKET,
@@ -98,7 +101,8 @@ def _mock_all_sources(mock, feodo_up: bool = True):
         mock.get(FEODO_URL).mock(return_value=httpx.Response(200, json=load_fixture("feodo_ipblocklist.json")))
     else:
         mock.get(FEODO_URL).mock(side_effect=httpx.ConnectError("network down"))
-    mock.get(URLHAUS_URL).mock(return_value=httpx.Response(200, json=load_fixture("urlhaus_online.json")))
+    mock.get(url__regex=URLHAUS_URL).mock(return_value=httpx.Response(200, text=URLHAUS_CSV))
+    mock.post(THREATFOX_URL).mock(return_value=httpx.Response(200, json={"query_status": "ok", "data": []}))
     mock.post(IPAPI_URL).mock(return_value=httpx.Response(200, json=load_fixture("ip_api_batch_response.json")))
     # Shodan InternetDB (1 requête par IP top-N) et Spamhaus DROP/EDROP (1 requête chacun) —
     # nouvelles sources d'enrichissement C2 toujours appelées sans clé dès que ip_list est non
@@ -177,7 +181,7 @@ async def test_orchestrate_e2e_threatfox_active_merges_iocs_and_stays_success(tm
     # équivalent local du "run manuel workflow_dispatch avec ThreatFox actif" (lot 7 DoD) —
     # le vrai run cloud avec Auth-Key réelle reste à exécuter manuellement par l'utilisateur
     # (aucun outillage cloud exécuté par l'assistant, cf. CDC §1).
-    monkeypatch.setattr(orchestrate, "load_settings", lambda: _settings(tmp_path, moto_server, "secret-key"))
+    monkeypatch.setattr(orchestrate, "load_settings", lambda: _settings(tmp_path, moto_server))
     monkeypatch.setattr(orchestrate, "render_pdf", _stub_render_pdf)
 
     with respx.mock() as mock:
@@ -196,3 +200,15 @@ async def test_orchestrate_e2e_threatfox_active_merges_iocs_and_stays_success(tm
     assert merged["source"] == "feodo+threatfox"
     # TrickBot (domain) + Dridex (md5_hash) dans la fixture threatfox -> 2 familles
     assert payload["kpis"]["threatfox_malware_families_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_urlhaus_without_key_is_reported_not_counted_as_zero(tmp_path, monkeypatch, moto_server):
+    monkeypatch.setattr(orchestrate, "load_settings", lambda: _settings(tmp_path, moto_server, None))
+    monkeypatch.setattr(orchestrate, "render_pdf", _stub_render_pdf)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_all_sources(mock)
+        payload = await orchestrate.run()
+    assert payload["sources_status"]["urlhaus"] == "skipped:no_auth_key"
+    assert "threatfox" in payload["unavailable_metrics"]
+    assert "malicious_url" not in payload["unavailable_metrics"]  # OpenPhish a répondu

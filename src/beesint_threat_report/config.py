@@ -15,7 +15,7 @@ os.environ.setdefault("AWS_REQUEST_CHECKSUM_CALCULATION", "when_required")
 class Settings:
     # Fenêtre & run
     report_window_days: int = 7
-    max_results_nvd: int = 2000
+    max_results_nvd: int = 20000  # garde-fou : ~1 500 CVE par semaine, 35 jours au plus
     max_results_kev: int = 5000
 
     # Sources
@@ -23,7 +23,10 @@ class Settings:
     nvd_base_url: str = "https://services.nvd.nist.gov/rest/json/cves/2.0"
     kev_feed_url: str = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
     feodo_feed_url: str = "https://feodotracker.abuse.ch/downloads/ipblocklist.json"
-    urlhaus_feed_url: str = "https://urlhaus.abuse.ch/downloads/json_online/"
+    # L'ancien dump public (urlhaus.abuse.ch/downloads/json_online/) répond 410 depuis 2026 :
+    # les exports exigent la clé abuse.ch DANS l'URL (même clé que ThreatFox). Ne jamais
+    # journaliser l'URL complète, cf. extract/urlhaus.py.
+    urlhaus_feed_url: str = "https://urlhaus-api.abuse.ch/v2/files/exports/{auth_key}/online.csv"
     ip_api_batch_url: str = "http://ip-api.com/batch"
     threatfox_auth_key: str | None = None  # optionnel (Lot 7) — étape sautée si absente
     threatfox_base_url: str = "https://threatfox-api.abuse.ch/api/v1/"
@@ -98,7 +101,7 @@ def load_settings() -> Settings:
 
     settings = Settings(
         report_window_days=_get_int("REPORT_WINDOW_DAYS", 7),
-        max_results_nvd=_get_int("MAX_RESULTS_NVD", 2000),
+        max_results_nvd=_get_int("MAX_RESULTS_NVD", 20000),
         max_results_kev=_get_int("MAX_RESULTS_KEV", 5000),
         nvd_api_key=_get_secret("NVD_API_KEY"),
         threatfox_auth_key=_get_secret("THREATFOX_AUTH_KEY"),

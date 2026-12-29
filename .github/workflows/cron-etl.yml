@@ -18,6 +18,10 @@ concurrency:
   group: cron-etl
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  actions: write # uniquement pour l'étape "Keep schedule enabled"
+
 jobs:
   run-etl:
     runs-on: ubuntu-latest
@@ -63,10 +67,19 @@ jobs:
           pip install -r requirements.txt
           pip install -e .
 
+      # GitHub coupe les crons d'un dépôt public sans commit pendant 60 jours (dernier arrêt : fin
+      # 2026). Réactiver le workflow à chaque passage remet ce compteur à zéro. Jamais bloquant.
+      - name: Keep schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable cron-etl.yml --repo "$GITHUB_REPOSITORY" || true
+
       - name: Run orchestrate
+        id: etl
         run: python -m beesint_threat_report.orchestrate ${{ inputs.force_refresh && '--force-refresh' || '' }} ${{ inputs.notify_subscribers && '--notify-subscribers' || '' }}
 
       - name: Healthcheck result
         if: always() && env.HEALTHCHECK_URL != ''
+        # Alerte aussi si le rapport sort "partial" (une source ou le PDF en panne).
         # pas `== 'success' && '' || '/fail'` : '' est falsy en expression GHA -> renvoyait toujours /fail.
-        run: curl -fsS -m 10 --retry 5 -o /dev/null "$HEALTHCHECK_URL${{ job.status != 'success' && '/fail' || '' }}" || true
+        run: curl -fsS -m 10 --retry 5 -o /dev/null "$HEALTHCHECK_URL${{ (job.status != 'success' || steps.etl.outputs.report_status != 'success') && '/fail' || '' }}" || true

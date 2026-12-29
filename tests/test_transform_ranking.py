@@ -43,16 +43,17 @@ def test_rank_top_n_cves_n_greater_than_size_returns_all_no_error():
     assert result.height == 1
 
 
-def test_rank_top_n_ips_new_first_then_first_seen_then_ip():
+def test_rank_top_n_ips_online_first_then_new_then_first_seen_then_ip():
     df = pl.DataFrame(
         {
-            "ip_address": ["3.3.3.3", "1.1.1.1", "2.2.2.2"],
-            "is_new": [False, True, True],
-            "first_seen": [datetime(2026, 6, 5), datetime(2026, 6, 1), datetime(2026, 6, 1)],
+            "ip_address": ["3.3.3.3", "1.1.1.1", "2.2.2.2", "4.4.4.4"],
+            "is_new": [False, True, True, True],
+            "first_seen": [datetime(2026, 6, 5), datetime(2026, 6, 1), datetime(2026, 6, 1), datetime(2026, 6, 6)],
+            "status": ["online", "online", "online", "offline"],
         }
     )
     result = rank_top_n_ips(df, n=10)
-    assert result["ip_address"].to_list() == ["1.1.1.1", "2.2.2.2", "3.3.3.3"]
+    assert result["ip_address"].to_list() == ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"]
 
 
 def test_rank_top_n_breaches_sorted_by_pwn_count_descending():

@@ -28,6 +28,7 @@ def build_report_payload(
     threat_type_pool: list[dict] | None = None,
     is_cold_start: bool = False,
     ransomware_watch: dict | None = None,
+    unavailable_metrics: list[str] | None = None,
 ) -> dict:
     return {
         "run_id": run_id,
@@ -36,6 +37,8 @@ def build_report_payload(
         "status": status,
         "is_cold_start": is_cold_start,
         "sources_status": sources_status,
+        # Chiffres à 0 faute de source, pas faute d'événements : à afficher "N/A".
+        "unavailable_metrics": unavailable_metrics or [],
         "kpis": {
             "cve_critical_count": kpis.cve_critical_count,
             "cve_critical_trend_pct": kpis.cve_critical_trend_pct,

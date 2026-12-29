@@ -3,9 +3,8 @@ from __future__ import annotations
 import httpx
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
-# limit posé explicitement à chaque appel : le défaut de l'API est 100, une semaine chargée en
-# CVE critiques + KEV pourrait s'en approcher — ne jamais compter sur le défaut.
-_EPSS_LIMIT = 200
+# 100 identifiants par appel : c'est la taille de page par défaut de l'API, et l'URL reste courte.
+_EPSS_BATCH_SIZE = 100
 
 
 def _is_retryable(exc: BaseException) -> bool:
@@ -36,13 +35,17 @@ def _map_epss_item(item: dict) -> dict:
 
 
 @_epss_retry
-async def fetch_epss_scores(client: httpx.AsyncClient, cve_ids: list[str], base_url: str) -> list[dict]:
-    """Batch unique (comma-séparé), pas un appel par CVE. Un CVE inconnu de la base EPSS
-    disparaît juste de `data` (jamais d'erreur, jamais de 404 par CVE) — dégradation déjà
-    native côté API, rien à gérer côté extracteur au-delà de l'absence dans le résultat."""
-    if not cve_ids:
-        return []
-    response = await client.get(base_url, params={"cve": ",".join(cve_ids), "limit": _EPSS_LIMIT})
+async def _fetch_epss_batch(client: httpx.AsyncClient, cve_ids: list[str], base_url: str) -> list[dict]:
+    response = await client.get(base_url, params={"cve": ",".join(cve_ids), "limit": _EPSS_BATCH_SIZE})
     response.raise_for_status()
     payload = response.json()
     return [_map_epss_item(item) for item in payload.get("data", [])]
+
+
+async def fetch_epss_scores(client: httpx.AsyncClient, cve_ids: list[str], base_url: str) -> list[dict]:
+    """Par lots de 100, pas un appel par CVE. Un CVE inconnu de la base EPSS disparaît juste de
+    `data` (jamais d'erreur, jamais de 404 par CVE)."""
+    results: list[dict] = []
+    for i in range(0, len(cve_ids), _EPSS_BATCH_SIZE):
+        results.extend(await _fetch_epss_batch(client, cve_ids[i : i + _EPSS_BATCH_SIZE], base_url))
+    return results
