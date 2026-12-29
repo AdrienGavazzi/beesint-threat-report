@@ -234,6 +234,7 @@ _FREE_HOSTS = (
     "000webhostapp.com",
     "azurewebsites.net",
     "blogspot.com",
+    "bolt.host",
     "carrd.co",
     "duckdns.org",
     "edgeone.app",
@@ -550,7 +551,7 @@ def _patch_section(items: list[dict], previous_kev_count: int | None) -> dict:
             sentences.append(
                 f"The other one is {'' if scored[1]['epss'] < 0.01 else 'at '}{scored[1]['chance']}."
                 if others == 1
-                else f"None of the other {number_word(others)} is above {math.ceil(highest)}%."
+                else f"None of the other {number_word(others)}{' with a score' if len(scored) < n else ''} is above {math.ceil(highest)}%."
             )
     else:
         title = f"{_cap(number_word(n))} exploited {_plural(n, 'flaw')} to patch first"

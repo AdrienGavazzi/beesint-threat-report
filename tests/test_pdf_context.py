@@ -221,6 +221,7 @@ def test_what_attacker_can_do_drops_the_product_name():
 
 def test_free_host_only_matches_real_subdomains():
     assert _free_host("https://a.pages.dev/x") == "pages.dev"
+    assert _free_host("https://a.bolt.host/") == "bolt.host"
     assert _free_host("https://a.blogspot.co.uk/") == "blogspot.com"
     assert _free_host("https://sites.google.com/view/x") == "sites.google.com"
     assert _free_host("https://docs.google.com/x") is None
