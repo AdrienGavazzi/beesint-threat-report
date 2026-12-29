@@ -602,6 +602,8 @@ async def _run_breachdirectory_source(
     try:
         found = await breachdirectory.check_breachdirectory(client, domain, settings.rapidapi_key)
         return found, "ok"
+    except breachdirectory.QuotaExceededError:
+        return 0, "skipped:quota_exceeded"
     except Exception:
         logger.exception("breachdirectory: échec de la source, run continue en dégradé")
         return 0, "failed"
