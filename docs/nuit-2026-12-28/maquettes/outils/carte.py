@@ -11,6 +11,7 @@
 Projection : Equal Earth (Šavrič, Patterson, Jenny, 2018). Les surfaces sont
 respectées : un pays coloré ne paraît pas plus grand qu'il ne l'est.
 """
+
 import json
 import math
 import sys
@@ -30,8 +31,11 @@ IGNORER = {"Antarctica", "Siachen Glacier"}
 CRIMEE = (34.2, 45.2)
 # Codes ISO que Natural Earth fond dans le pays de rattachement : un point suffit.
 POINTS = {
-    "RE": ("Réunion", 55.5, -21.1), "GP": ("Guadeloupe", -61.5, 16.2), "MQ": ("Martinique", -61.0, 14.6),
-    "YT": ("Mayotte", 45.2, -12.8), "GF": ("French Guiana", -53.1, 3.9),
+    "RE": ("Réunion", 55.5, -21.1),
+    "GP": ("Guadeloupe", -61.5, 16.2),
+    "MQ": ("Martinique", -61.0, 14.6),
+    "YT": ("Mayotte", 45.2, -12.8),
+    "GF": ("French Guiana", -53.1, 3.9),
 }
 
 # Seuils FIXES, pour que deux semaines se comparent d'un coup d'œil.
@@ -42,7 +46,7 @@ def projeter(lon, lat):
     lam = math.radians(lon)
     t = math.asin(R3 / 2 * math.sin(math.radians(lat)))
     t2 = t * t
-    t6 = t2 ** 3
+    t6 = t2**3
     x = 2 * R3 * lam * math.cos(t) / (3 * (9 * A4 * t6 * t2 + 7 * A3 * t6 + 3 * A2 * t2 + A1))
     return x, t * (A4 * t6 * t2 + A3 * t6 + A2 * t2 + A1)
 

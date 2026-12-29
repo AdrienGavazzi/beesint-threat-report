@@ -1,31 +1,189 @@
+{#- Un seul gabarit pour la page web et le PDF. Seuls le CSS, la carte (SVG) et le logo, produits par
+    notre code, passent en « | safe » : tout le reste vient de sources externes et reste échappé. -#}
+{%- macro bars(rows) -%}
+<table class="bh"><tbody>
+{% for row in rows -%}
+<tr><td class="l">{{ row.label }}</td><td><div class="b" style="width:{{ row.width }}%"></div></td><td class="n">{{ "{:,}".format(row.count) }}</td></tr>
+{% endfor -%}
+</tbody></table>
+{%- endmacro -%}
+{%- macro cve(id) -%}<a href="https://nvd.nist.gov/vuln/detail/{{ id }}">{{ id }}</a>{%- endmacro -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>BeeSINT Threat Report - {{ report.period_end }}</title>
-<link rel="stylesheet" href="../styles/report.css">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BeeSINT weekly threat report, {{ period }}</title>
+<style>{{ css | safe }}
+@media print{@page{@bottom-left{content:"BeeSINT weekly threat report, {{ period }}";font:400 9pt Overpass;color:#4B5058}}}</style>
 </head>
 <body>
-  {% include "partials/_cover.html.j2" %}
-  {% include "partials/_executive_summary.html.j2" %}
-  {% include "partials/_executive_deepdive.html.j2" %}
-  {% include "partials/_sources_status.html.j2" %}
-  {% include "partials/_summary.html.j2" %}
-  {% include "partials/_cve_critical.html.j2" %}
-  {% include "partials/_top_vendors.html.j2" %}
-  {% include "partials/_kev.html.j2" %}
-  {% include "partials/_ransomware_watch.html.j2" %}
-  {% include "partials/_mttk.html.j2" %}
-  {% include "partials/_c2_infra.html.j2" %}
-  {% include "partials/_top_countries.html.j2" %}
-  {% include "partials/_threatfox.html.j2" %}
-  {% include "partials/_malicious_urls.html.j2" %}
-  {% include "partials/_breaches.html.j2" %}
-  {% include "partials/_cwe_breakdown.html.j2" %}
-  {% include "partials/_lineage.html.j2" %}
-  <div class="report-footer-brand">
-    <img src="assets/bee_yellow_only.png" alt="">
-    <p class="report-footer-brand-text"><strong>BeeSINT</strong> Threat Report — beesint.com</p>
-  </div>
+<header class="tete"><div class="pg">
+<div class="marque"><img alt="" src="{{ logo }}"><span>BeeSINT weekly threat report<br>{{ period }}</span></div>
+<h1>{{ cover.title }}</h1>
+<p class="intro">{{ cover.intro }}</p>
+{% if cover.timeline -%}
+<div class="ech">
+<div class="axe" aria-hidden="true">{% for tick in cover.timeline.ticks %}<span style="width:{{ cover.timeline.tick_width }}%;text-align:{{ cover.timeline.tick_align }}">{{ tick }}</span>{% endfor %}</div>
+{% for row in cover.timeline.rows -%}
+<div class="li"><div class="qui"><b>{{ row.product }}</b>{{ row.cve_id }}</div><div class="piste" role="img" aria-label="{{ row.aria }}"><span class="jour" style="left:{{ cover.timeline.today }}%"></span><span class="donne" style="{{ row.given }}"></span>{% if row.late %}<span class="tard" style="{{ row.late }}"></span>{% endif %}<span class="mot" style="{{ row.label_style }}">{{ row.label }}</span></div></div>
+{% endfor -%}
+</div>
+<div class="cle"><span><i style="background:#fff;border:2px solid #000"></i>Time given to patch</span>{% if cover.has_late %}<span><i style="background:#000"></i>Time overdue</span>{% endif %}<span><i style="width:2px;height:18px;background:#000;vertical-align:-4px;margin-left:12px"></i>This report, {{ today_label }}</span></div>
+{% if cover.hidden %}<p class="note">{{ cover.hidden }} more with later deadlines are in the table that follows.</p>{% endif %}
+{%- endif %}
+</div></header>
+<main class="pg">
+<nav aria-label="Sections">
+{%- if patch %}<a href="#patch">What to patch</a>{% endif %}
+{%- if new_flaws %}<a href="#new">New flaws</a>{% endif -%}
+<a href="#ransomware">Ransomware</a><a href="#breaches">Data breaches</a><a href="#infra">Malicious links and servers</a><a href="#sources">Sources</a></nav>
+
+{% if patch -%}
+<section id="patch">
+<h2>{{ patch.title }}</h2>
+<p>{{ patch.lead }}</p>
+<div class="t2"><table class="pile">
+<thead><tr><th>Product</th><th>What an attacker can do</th><th>Due</th><th class="r">Chance of attack</th></tr></thead>
+<tbody>
+{% for row in patch.rows -%}
+<tr{% if row.strong %} class="fort"{% endif %}><td><strong>{{ row.product }}</strong> <span class="sub">{{ cve(row.cve_id) }}</span></td><td>{{ row.what }}</td><td class="nw" data-l="Due">{{ row.due_label }}</td><td class="r" data-l="Chance of attack">{{ row.chance }}</td></tr>
+{% endfor -%}
+</tbody></table></div>
+{% if patch.hidden %}<p class="note">{{ patch.hidden }} more are in the data file of this report.</p>{% endif %}
+<p class="note" style="margin-top:14px">{{ patch.note }}</p>
+</section>
+{%- endif %}
+
+<section id="new">
+{% if new_flaws -%}
+<h2>New vulnerabilities {{ span }}</h2>
+<p>{{ new_flaws.lead }}</p>
+{% if new_flaws.rows -%}
+<h3>The critical ones most likely to be attacked</h3>
+<table class="pile">
+<thead><tr><th>Vulnerability</th><th class="r">Score</th><th>Scored by</th><th class="r">Chance of attack</th></tr></thead>
+<tbody>
+{% for row in new_flaws.rows -%}
+<tr><td><strong>{{ cve(row.cve_id) }}</strong> <span class="sub">{{ row.what }}</span></td><td class="r" data-l="Score">{{ row.score }}</td><td data-l="Scored by">{{ row.scored_by }}</td><td class="r" data-l="Chance of attack">{{ row.chance }}</td></tr>
+{% endfor -%}
+</tbody></table>
+{%- endif %}
+{% if new_flaws.vendors %}<h3>Most affected brands</h3>
+{{ bars(new_flaws.vendors) }}{% endif %}
+{%- else -%}
+<h2>New vulnerabilities are not available</h2>
+<p>The NIST database could not be read. This does not mean there were none.</p>
+{%- endif %}
+</section>
+
+<section id="ransomware" class="saut">
+{% if ransomware -%}
+<h2>{{ ransomware.title }}</h2>
+<p>{{ ransomware.lead }}</p>
+{% if ransomware.map_svg -%}
+{{ ransomware.map_svg | safe }}
+<div class="cle"><span><i class="k-"></i>None claimed</span>{% for item in ransomware.legend %}<span><i class="{{ item.css }}"></i>{{ item.label }}</span>{% endfor %}</div>
+<p class="note">{{ ransomware.map_note }}</p>
+<details open><summary>Victims in {{ "all " ~ ransomware.n_countries ~ " countries" if ransomware.n_countries > 1 else "one country" }}</summary>
+<ul class="cols">{% for c in ransomware.countries %}<li>{{ c.name }} <b>{{ "{:,}".format(c.count) }}</b></li>{% endfor %}</ul>{% if ransomware.single_countries %}<p class="note">One victim each: {{ ransomware.single_countries }}.</p>{% endif %}</details>
+{%- endif %}
+<div class="duo">
+{% if ransomware.weeks %}<div><h3>Victims per week</h3>
+<svg class="sem" font-family="Overpass,sans-serif" font-size="15" fill="#4B5058" viewBox="0 0 512 210" role="img" aria-label="Ransomware victims per week over the last {{ ransomware.weeks | length }} weeks">
+{% for bar in ransomware.weeks %}<path d="{{ bar.path }}" fill="{{ bar.color }}" data-i="{{ bar.info }}"/>{% if bar.value %}<text class="v" font-weight="600" fill="#000" x="{{ bar.x }}" y="{{ bar.y }}" text-anchor="middle">{{ bar.value }}</text>{% endif %}
+{% endfor -%}
+<text x="0" y="202">{{ ransomware.weeks | length }} weeks ago</text><text x="509" y="202" text-anchor="end">Last 7 days</text></svg></div>{% endif %}
+{% if ransomware.sectors %}<div><h3>Sectors most affected</h3>
+{{ bars(ransomware.sectors) }}</div>{% endif %}
+</div>
+<h3>{{ ransomware.groups_title }}</h3>
+{% if ransomware.groups_lead %}<p>{{ ransomware.groups_lead }}</p>{% endif %}
+<table class="gr">
+<thead><tr><th>Group</th><th class="r">{{ span | capitalize }}</th>{% if ransomware.show_before %}<th class="r">Week before</th>{% endif %}<th>Most affected countries</th></tr></thead>
+<tbody>
+{% for g in ransomware.groups -%}
+<tr><td>{{ g.name }}</td><td class="r">{{ g.count }}</td>{% if ransomware.show_before %}<td class="r">{{ g.before }}</td>{% endif %}<td>{{ g.countries }}</td></tr>
+{% endfor -%}
+</tbody></table>
+{%- elif ransomware_read -%}
+<h2>No ransomware victim claimed {{ span }}</h2>
+<p>The groups followed by ransomware.live published nothing new.</p>
+{%- else -%}
+<h2>Ransomware victims are not available</h2>
+<p>Their source could not be read. This does not mean there were none.</p>
+{%- endif %}
+</section>
+
+<section id="breaches">
+{% if breaches -%}
+<h2>{{ breaches.title }}</h2>
+{% if breaches.rows -%}
+<p>These are the breaches Have I Been Pwned published {{ span }}. Many happened much earlier. If you had an account there, change that password wherever you reused it.</p>
+<table class="pile">
+<thead><tr><th>Organisation</th><th class="r">Accounts</th><th>Date of breach</th><th>What leaked</th></tr></thead>
+<tbody>
+{% for row in breaches.rows -%}
+<tr><td><strong>{{ row.name }}</strong>{% if not row.verified %} <span class="sub">Not verified</span>{% endif %}</td><td class="r" data-l="Accounts">{{ row.accounts }}</td><td class="nw" data-l="Date">{{ row.date }}</td><td>{{ row.leaked }}</td></tr>
+{% endfor -%}
+</tbody></table>
+{% if breaches.hidden %}<p class="note">{{ breaches.hidden }} smaller ones are in the total but not in this table.</p>{% endif %}
+{%- else -%}
+<p>Have I Been Pwned published none.</p>
+{%- endif %}
+{%- else -%}
+<h2>Data breaches are not available</h2>
+<p>Have I Been Pwned could not be read. This does not mean there were none.</p>
+{%- endif %}
+</section>
+
+<section id="infra">
+<h2>{{ links.title }}</h2>
+<p>{{ links.lead }}</p>
+{% if links.hosts and families -%}
+<div class="duo"><div><h3>Phishing links per free host</h3>
+{{ bars(links.hosts) }}</div><div><h3>Servers per malware family</h3>
+{{ bars(families) }}</div></div>
+{%- elif links.hosts -%}
+<h3>Phishing links per free host</h3>
+{{ bars(links.hosts) }}
+{%- elif families -%}
+<h3>Servers per malware family</h3>
+{{ bars(families) }}
+{%- endif %}
+<h3>Botnet control servers</h3>
+{% if servers -%}
+<p>{{ servers.lead }}</p>
+{% if servers.rows -%}
+<table class="pile">
+<thead><tr><th>Address</th><th>Botnet</th><th>Hosted by</th><th>State</th></tr></thead>
+<tbody>
+{% for row in servers.rows -%}
+<tr><td><strong>{{ row.address }}</strong></td><td data-l="Botnet">{{ row.botnet }}</td><td data-l="Hosted by">{{ row.host }}</td><td data-l="State">{{ row.state }}</td></tr>
+{% endfor -%}
+</tbody></table>
+{%- endif %}
+{%- else -%}
+<p>Not available: their sources could not be read.</p>
+{%- endif %}
+</section>
+
+<section id="sources">
+<h2>{{ sources.title }}</h2>
+<p>{{ sources.lead }}</p>
+<table class="pile">
+<thead><tr><th>Source</th><th>Used for</th><th>Status</th></tr></thead>
+<tbody>
+{% for row in sources.rows -%}
+<tr><td><a href="{{ row.url }}">{{ row.name }}</a></td><td>{{ row.purpose }}</td><td data-l="Status"{% if not row.ok %} class="non"{% endif %}>{{ row.status }}</td></tr>
+{% endfor -%}
+</tbody></table>
+<p class="note" style="margin-top:14px">Country borders: Natural Earth, public domain, with Crimea shown as part of Ukraine. Made on {{ generated_at }}, run {{ run_id }}.</p>
+</section>
+</main>
+<footer><div class="pg">BeeSINT, beesint.com</div></footer>
+<div id="bulle" role="status"></div><script>(function(){var b=document.getElementById('bulle');function m(ev){var t=ev.target.closest&&ev.target.closest('[data-i]');if(!t){b.style.display='none';return}
+b.textContent=t.getAttribute('data-i');b.style.display='block';var x=Math.min(ev.clientX+14,innerWidth-b.offsetWidth-8),y=ev.clientY-b.offsetHeight-12;b.style.left=Math.max(8,x)+'px';b.style.top=(y<8?ev.clientY+18:y)+'px'}
+document.addEventListener('pointermove',m);document.addEventListener('pointerdown',m);document.addEventListener('scroll',function(){b.style.display='none'},{passive:true})})()</script>
 </body>
 </html>

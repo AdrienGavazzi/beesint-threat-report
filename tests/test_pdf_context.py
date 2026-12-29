@@ -1,204 +1,24 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import polars as pl
+import pytest
+from report_sample import CVE, NOW, kev_row, post, sample_context
 
 from beesint_threat_report.load.pdf_context import (
-    _build_cvss_epss_scatter_svg,
-    _build_executive_summary,
-    _build_multi_donut_svg,
-    _build_sector_bar_chart_svg,
-    _build_sparkline_svg,
     _c2_cross_confirmed,
+    _format_accounts,
     _format_breach_count,
-    _geo_top_countries,
-    _kev_items,
-    _open_ports_breakdown,
-    _ransomware_watch_context,
+    _format_chance,
+    _free_host,
+    _join,
+    _product_name,
+    _what_attacker_can_do,
     build_breach_items,
     build_c2_items,
     build_malicious_url_items,
-    build_pdf_context,
-    epss_band_color,
+    format_period,
 )
-from beesint_threat_report.transform.kpis import ReportKpis
 from beesint_threat_report.validate.schemas import BreachEntry
-
-
-def _kpis(**overrides) -> ReportKpis:
-    base = dict(
-        cve_critical_count=11,
-        cve_critical_trend_pct=None,
-        cve_high_count=5,
-        kev_new_count=4,
-        kev_urgent_count=0,
-        kev_ransomware_count=0,
-        mean_time_to_kev_days=6.3,
-        c2_active_count=1,
-        malicious_url_count=14883,
-        top_countries=[],
-        top_vendors=[],
-        cwe_distribution=[],
-        kev_new_trend_pct=None,
-        c2_active_trend_pct=None,
-        malicious_url_trend_pct=None,
-    )
-    base.update(overrides)
-    return ReportKpis(**base)
-
-
-def test_build_sparkline_svg_none_below_two_points():
-    assert _build_sparkline_svg([]) is None
-    assert _build_sparkline_svg([5]) is None
-
-
-def test_build_sparkline_svg_renders_polyline_for_normal_series():
-    svg = _build_sparkline_svg([2, 5, 3, 8])
-    assert svg is not None
-    assert "<svg" in svg
-    assert "<polyline" in svg
-    assert "points=" in svg
-
-
-def test_build_sparkline_svg_flat_series_does_not_divide_by_zero():
-    svg = _build_sparkline_svg([4, 4, 4])
-    assert svg is not None
-    assert "<polyline" in svg
-
-
-def test_build_executive_summary_mentions_core_counts():
-    summary = _build_executive_summary(_kpis(), is_cold_start=False, sources_status={"nvd": "ok"})
-    assert "11" in summary
-    assert "4" in summary
-    assert "1" in summary
-
-
-def test_build_executive_summary_cold_start_omits_trend_language():
-    summary = _build_executive_summary(
-        _kpis(cve_critical_trend_pct=50.0), is_cold_start=True, sources_status={"nvd": "ok"}
-    )
-    assert "from last week" not in summary
-
-
-def test_build_executive_summary_ransomware_and_urgent_flags():
-    summary = _build_executive_summary(
-        _kpis(kev_ransomware_count=1, kev_urgent_count=2), is_cold_start=False, sources_status={"nvd": "ok"}
-    )
-    assert "ransomware" in summary
-    assert "patching within 7 days" in summary
-
-
-def test_build_executive_summary_notes_degraded_source():
-    summary = _build_executive_summary(_kpis(), is_cold_start=False, sources_status={"nvd": "ok", "kev": "failed"})
-    assert "kev" in summary
-    assert "did not respond normally" in summary
-
-
-def test_build_pdf_context_surfaces_new_fields():
-    empty_kev_df = pl.DataFrame({"cve_id": [], "due_date": [], "known_ransomware_campaign_use": []})
-    empty_feodo_df = pl.DataFrame({"ip_address": [], "status": [], "country": []})
-
-    context = build_pdf_context(
-        run_id="run-1",
-        period_start=datetime(2026, 7, 2),
-        period_end=datetime(2026, 7, 9),
-        generated_at=datetime(2026, 7, 9),
-        kpis=_kpis(),
-        critical_items=[],
-        kev_df=empty_kev_df,
-        mttk_median_days=5.0,
-        mttk_sample_size=3,
-        kev_remediation_window_days=None,
-        feodo_df=empty_feodo_df,
-        c2_items=[],
-        malicious_url_items=[],
-        breach_items=[],
-        pipeline_duration_seconds=8.2,
-        sources_status={"nvd": "ok", "threatfox": "skipped:no_auth_key"},
-        is_cold_start=False,
-        history_entries=[
-            {
-                "period_end": "2026-06-25",
-                "cve_critical_count": 8,
-                "kev_new_count": 2,
-                "c2_active_count": 2,
-                "malicious_url_count": 10000,
-            },
-            {
-                "period_end": "2026-07-02",
-                "cve_critical_count": 9,
-                "kev_new_count": 3,
-                "c2_active_count": 1,
-                "malicious_url_count": 12000,
-            },
-        ],
-    )
-
-    assert context["executive_summary"]
-    assert {"name": "nvd", "status": "ok"} in context["sources_status"]
-    assert context["threatfox"]["enabled"] is False
-    assert context["kev"]["trend_pct"] is None
-    assert context["cve"]["sparkline"] is not None
-
-
-# ---- _kev_items / epss_band_color / _build_cvss_epss_scatter_svg: EPSS -----------------------
-
-
-def test_kev_items_merges_epss_score():
-    kev_df = pl.DataFrame(
-        {
-            "cve_id": ["CVE-2021-44228", "CVE-2024-3400"],
-            "vendor_project": ["Apache", "Palo Alto"],
-            "product": ["Log4j", "PAN-OS"],
-            "date_added": [datetime(2021, 12, 10), datetime(2024, 4, 12)],
-            "known_ransomware_campaign_use": ["Known", "Unknown"],
-        }
-    )
-    epss_by_id = {"CVE-2021-44228": {"epss_score": 0.99999, "epss_percentile": 1.0}}
-    items = _kev_items(kev_df, epss_by_id)
-    by_id = {i["cve_id"]: i for i in items}
-    assert by_id["CVE-2021-44228"]["epss_score"] == 0.99999
-    assert by_id["CVE-2024-3400"]["epss_score"] is None
-
-
-def test_kev_items_defaults_epss_to_none_when_not_passed():
-    kev_df = pl.DataFrame(
-        {
-            "cve_id": ["CVE-2021-44228"],
-            "vendor_project": ["Apache"],
-            "product": ["Log4j"],
-            "date_added": [datetime(2021, 12, 10)],
-            "known_ransomware_campaign_use": ["Known"],
-        }
-    )
-    items = _kev_items(kev_df)
-    assert items[0]["epss_score"] is None
-
-
-def test_epss_band_color_thresholds():
-    assert epss_band_color(None) != epss_band_color(0.9)
-    high = epss_band_color(0.6)
-    med = epss_band_color(0.3)
-    low = epss_band_color(0.05)
-    assert len({high, med, low}) == 3  # 3 bandes distinctes
-
-
-def test_cvss_epss_scatter_none_below_min_items():
-    items = [{"cvss_score": 9.8, "epss_score": 0.9, "cve_id": f"CVE-{i}"} for i in range(3)]
-    assert _build_cvss_epss_scatter_svg(items) is None
-
-
-def test_cvss_epss_scatter_renders_at_min_items():
-    items = [{"cvss_score": 9.0 + i * 0.1, "epss_score": 0.1 * i, "cve_id": f"CVE-{i}"} for i in range(5)]
-    svg = _build_cvss_epss_scatter_svg(items)
-    assert svg is not None
-    assert "<svg" in svg
-    assert svg.count("<circle") == 5
-
-
-def test_cvss_epss_scatter_ignores_items_missing_either_score():
-    items = [{"cvss_score": 9.0, "epss_score": None, "cve_id": "a"}] * 5
-    assert _build_cvss_epss_scatter_svg(items) is None
-
 
 # ---- build_c2_items: passthrough des champs d'enrichissement (Shodan/Spamhaus/GreyNoise) ----
 
@@ -271,26 +91,6 @@ def test_build_malicious_url_items_defaults_sources_to_urlhaus_when_column_absen
     assert items[0]["sources"] == ["urlhaus"]
 
 
-# ---- _open_ports_breakdown -------------------------------------------------------------
-
-
-def test_open_ports_breakdown_returns_empty_below_min_ips():
-    c2_items = [{"open_ports": [22, 443]}, {"open_ports": []}]  # 1 seule IP avec des ports
-    assert _open_ports_breakdown(c2_items, n=10) == []
-
-
-def test_open_ports_breakdown_aggregates_across_enough_ips():
-    c2_items = [
-        {"open_ports": [22, 443]},
-        {"open_ports": [443]},
-        {"open_ports": [443, 8080]},
-    ]
-    result = _open_ports_breakdown(c2_items, n=10)
-    ports_by_count = {row["port"]: row["count"] for row in result}
-    assert ports_by_count[443] == 3
-    assert ports_by_count[22] == 1
-
-
 # ---- _c2_cross_confirmed -----------------------------------------------------------------
 
 
@@ -328,30 +128,6 @@ def test_c2_cross_confirmed_greynoise_unknown_is_not_a_signal():
     c2_items = [{"confirmed_by_spamhaus": True, "greynoise_classification": "unknown", "shodan_has_data": False}]
     result = _c2_cross_confirmed(c2_items, sources_status={"greynoise": "ok"})
     assert result == {"confirmed": 0, "total": 1}
-
-
-# ---- executive summary: nouvelle phrase cross-confirmed -----------------------------------
-
-
-def test_build_executive_summary_omits_cross_confirmed_sentence_when_none():
-    summary = _build_executive_summary(
-        _kpis(), is_cold_start=False, sources_status={"nvd": "ok"}, c2_cross_confirmed=None
-    )
-    assert "independently confirmed" not in summary
-
-
-def test_build_executive_summary_includes_cross_confirmed_sentence_when_present():
-    summary = _build_executive_summary(
-        _kpis(), is_cold_start=False, sources_status={"nvd": "ok"}, c2_cross_confirmed={"confirmed": 2, "total": 5}
-    )
-    assert "2 of this week's active C2 servers were independently confirmed by more than one threat feed." in summary
-
-
-def test_build_executive_summary_cross_confirmed_singular_noun_and_verb():
-    summary = _build_executive_summary(
-        _kpis(), is_cold_start=False, sources_status={"nvd": "ok"}, c2_cross_confirmed={"confirmed": 1, "total": 5}
-    )
-    assert "1 of this week's active C2 server was independently confirmed" in summary
 
 
 # ---- Breaches This Week (CDC Phase P5) --------------------------------------------------------
@@ -403,97 +179,157 @@ def test_build_breach_items_truncates_long_description():
     assert items[0]["description"].endswith("...")
 
 
-def test_build_multi_donut_svg_none_when_total_zero():
-    assert _build_multi_donut_svg([], "BREACHES") is None
-    assert _build_multi_donut_svg([(0, "#EF4444")], "BREACHES") is None
+# ---- Phrases ----------------------------------------------------------------------------------
 
 
-def test_build_multi_donut_svg_renders_one_arc_per_nonzero_segment():
-    svg = _build_multi_donut_svg([(2, "#EF4444"), (0, "#F59E0B"), (1, "#22C55E")], "BREACHES")
-    assert svg is not None
-    # 1 <circle> arc par segment non-nul (le segment à count=0 est sauté) + le total au centre.
-    assert svg.count("<circle") == 2
-    assert "BREACHES" in svg
-    assert ">3<" in svg  # total au centre (2 + 0 + 1)
+@pytest.mark.parametrize(
+    ("score", "text"),
+    [(None, "not scored yet"), (0.004, "below 1%"), (0.0, "below 1%"), (0.82, "82%"), (0.996, "above 99%")],
+)
+def test_format_chance_never_claims_certainty(score, text):
+    assert _format_chance(score) == text
 
 
-# ---- _build_sector_bar_chart_svg / _ransomware_watch_context (Ransomware Watch) ---------------
-# Bar chart horizontal (rank + icone SECTOR_ICONS + label + barre + count), remplace l'ancien
-# lollipop chart (choix utilisateur, cf. plan "sector chart mismatch" — lollipop vs gauge vs bar).
+def test_format_accounts_rounds_down():
+    assert _format_accounts(1_990_000) == "1.9 million"
+    assert _format_accounts(999_999) == "999,999"
 
 
-def test_build_sector_bar_chart_svg_none_below_min_items():
-    rows = [{"sector": "Healthcare", "count": 3}, {"sector": "Retail", "count": 2}]
-    assert _build_sector_bar_chart_svg(rows, "sector") is None
+def test_join_handles_every_length():
+    assert [_join([]), _join(["a"]), _join(["a", "b"]), _join(["a", "b", "c"])] == ["", "a", "a and b", "a, b and c"]
 
 
-def test_build_sector_bar_chart_svg_renders_one_bar_per_row():
-    rows = [
-        {"sector": "Manufacturing", "count": 6, "color": "#0EA5E9"},
-        {"sector": "Healthcare", "count": 4, "color": "#F59E0B"},
-        {"sector": "Retail", "count": 3, "color": "#22C55E"},
+def test_format_period_shows_the_year_only_when_needed():
+    assert format_period(date(2026, 12, 21), date(2026, 12, 28)) == "21 to 28 December 2026"
+    assert format_period(date(2026, 11, 28), date(2026, 12, 5)) == "28 November to 5 December 2026"
+    assert format_period(date(2026, 12, 29), date(2027, 1, 4)) == "29 December 2026 to 4 January 2027"
+
+
+def test_product_name_does_not_repeat_the_vendor():
+    assert _product_name("Microsoft", "Microsoft Exchange") == "Microsoft Exchange"
+    assert _product_name("Ivanti", "Sentry") == "Ivanti Sentry"
+    assert _product_name(None, None) == "Unknown product"
+
+
+def test_what_attacker_can_do_drops_the_product_name():
+    text = "Acme Mail contains a path traversal vulnerability that allows a remote attacker to read any file."
+    assert _what_attacker_can_do(text, 170) == "A remote attacker can read any file."
+    assert _what_attacker_can_do("Acme Mail contains a buffer overflow vulnerability.", 170) == (
+        "Buffer overflow vulnerability."
+    )
+
+
+def test_free_host_only_matches_real_subdomains():
+    assert _free_host("https://a.pages.dev/x") == "pages.dev"
+    assert _free_host("https://a.blogspot.co.uk/") == "blogspot.com"
+    assert _free_host("https://sites.google.com/view/x") == "sites.google.com"
+    assert _free_host("https://docs.google.com/x") is None
+    assert _free_host("https://evilpages.dev/") is None
+    assert _free_host("https://[bad") is None
+
+
+# ---- Couverture et échéances --------------------------------------------------------------------
+
+
+def test_cover_counts_late_and_coming_deadlines():
+    context = sample_context()
+    # 1 échéance passée (23/12), 1 le jeudi 31/12, 1 le vendredi 01/01, rapport du mardi 29/12.
+    assert context["cover"]["title"] == "One patch deadline has already passed. Two more fall by Friday."
+    assert [i["state"] for i in context["patch"]["rows"]] == ["6 days late", "2 days left", "3 days left"]
+    assert [bool(r["late"]) for r in context["cover"]["timeline"]["rows"]] == [True, False, False]
+    assert context["period"] == "22 to 29 December 2026"
+
+
+def test_cover_deadline_on_report_day_is_not_late():
+    context = sample_context(kev=[kev_row("CVE-2026-1", due=date(2026, 12, 29))])
+    assert context["cover"]["title"] == "One patch deadline falls today."
+    assert context["cover"]["has_late"] is False
+
+
+def test_cover_without_exploited_flaw():
+    context = sample_context(kev=[])
+    assert context["cover"]["title"] == "No new exploited flaw this week."
+    assert context["cover"]["timeline"] is None
+    assert context["patch"] is None
+
+
+def test_cover_says_when_the_source_failed_instead_of_zero():
+    context = sample_context(kev=[], status={"kev": "failed"})
+    assert context["cover"]["title"] == "The list of exploited flaws could not be read."
+
+
+def test_patch_section_names_the_most_likely_target():
+    patch = sample_context(previous_kev_count=9)["patch"]
+    assert patch["title"] == "Patch Acme Mail first"
+    assert "CVE-2026-0001 has an 82% chance" in patch["lead"]
+    assert "None of the other two is above 5%." in patch["lead"]
+    assert "CISA listed 9 flaws the week before." in patch["lead"]
+    assert "ransomware groups use the flaws in Beta VPN." in patch["note"]
+
+
+# ---- Sections -----------------------------------------------------------------------------------
+
+
+def test_new_flaws_lead_uses_full_counts_and_skips_exploited_ones():
+    new = sample_context()["new_flaws"]
+    assert new["lead"].startswith("261 critical and 1,037 high-severity vulnerabilities were published this week.")
+    assert "One of them scores 10 out of 10." in new["lead"]
+    assert [r["cve_id"] for r in new["rows"]] == [CVE]
+
+
+def test_ransomware_section_counts_and_hides_unknown_sectors():
+    section = sample_context()["ransomware"]
+    assert section["title"] == "Ransomware groups claimed 4 victims, 2 of them in the United States"
+    assert section["map_note"].startswith("3 victims in 2 countries. The other one was published without a country.")
+    assert [s["label"] for s in section["sectors"]] == ["Healthcare"]
+    assert "That is 100% more than the week before." in section["lead"]
+    assert section["groups"][0] == {"name": "Alpha", "count": 3, "before": 2, "countries": "United States 2, France 1"}
+
+
+def test_ransomware_no_week_comparison_on_a_long_window():
+    section = sample_context(period_start=datetime(2026, 12, 1, 23, tzinfo=UTC))["ransomware"]
+    assert "the week before" not in section["lead"]
+    assert section["show_before"] is False
+
+
+@pytest.mark.parametrize(
+    ("source", "section"),
+    [("nvd", "new_flaws"), ("ransomware_live", "ransomware"), ("hibp", "breaches"), ("feodo", "servers")],
+)
+def test_failed_source_empties_its_section(source, section):
+    status = {source: "failed", "threatfox": "skipped:no_auth_key"}
+    assert sample_context(status=status)[section] is None
+
+
+def test_links_section_counts_free_hosts():
+    links = sample_context()["links"]
+    assert "At least 2 of the 3 phishing links" in links["lead"]
+    assert "67%" in links["lead"]
+    assert "not available" in sample_context(status={"openphish": "failed"})["links"]["lead"]
+
+
+def test_servers_section_defangs_addresses_and_drops_the_network_number():
+    row = sample_context()["servers"]["rows"][0]
+    assert row["address"] == "203[.]0[.]113[.]10"
+    assert row["host"] == "Example Net, United States"
+    assert row["state"] == "Online"
+
+
+def test_sources_section_lists_what_is_missing():
+    sources = sample_context(status={"nvd": "failed", "greynoise": "skipped:no_api_key"})["sources"]
+    assert sources["title"].endswith("two missing")
+    assert sources["lead"].startswith("New vulnerabilities are absent or incomplete")
+    assert [r["name"] for r in sources["rows"] if not r["ok"]] == [
+        "National Vulnerability Database (NIST)",
+        "GreyNoise",
     ]
-    svg = _build_sector_bar_chart_svg(rows, "sector")
-    assert svg is not None
-    assert svg.count("<rect") == 3
-    assert "Manufacturing" in svg
-    assert "#0EA5E9" in svg
-    # rank number (1, 2, 3) + icone secteur (SECTOR_ICONS) présents en plus du bar chart lui-même.
-    assert ">1<" in svg
-    assert ">2<" in svg
-    assert ">3<" in svg
 
 
-def test_geo_top_countries_includes_flag_and_label():
-    feodo_df = pl.DataFrame({"country": ["US", "US", "FR"]})
-    rows = _geo_top_countries(feodo_df, 10)
-    us_row = next(r for r in rows if r["country_code"] == "US")
-    assert us_row["country_name"] == "United States"
-    assert us_row["country_flag"] == "\U0001f1fa\U0001f1f8"  # regional indicators U + S
-    assert us_row["country_label"] == "\U0001f1fa\U0001f1f8 United States"
-
-
-def test_build_sector_bar_chart_svg_caps_rows_and_shows_more_count():
-    rows = [{"sector": f"Sector{i}", "count": 10 - i} for i in range(10)]
-    svg = _build_sector_bar_chart_svg(rows, "sector")
-    assert svg is not None
-    assert svg.count("<rect") == 8  # _SECTOR_CHART_MAX_ROWS
-    assert "+2 more" in svg
-
-
-def test_ransomware_watch_context_disabled_when_source_not_ok():
-    watch = {"kpis": {"active_groups": 1, "total_victims": 1, "trend_pct": None}, "groups": [], "sector_breakdown": []}
-    result = _ransomware_watch_context(watch, {"ransomware_live": "failed"})
-    assert result["enabled"] is False
-    assert result["groups"] == []
-
-
-def test_ransomware_watch_context_disabled_when_no_data():
-    assert _ransomware_watch_context(None, {"ransomware_live": "ok"})["enabled"] is False
-
-
-def test_ransomware_watch_context_builds_groups_and_sector_chart():
-    watch = {
-        "kpis": {"active_groups": 2, "total_victims": 5, "trend_pct": -10.0},
-        "groups": [
-            {
-                "name": "lockbit3",
-                "count": 3,
-                "victim_count_lifetime": 100,
-                "is_raas": True,
-                "sparkline_weekly_counts": [1, 2, 3, 2, 3, 3],
-                "profile_url": "https://www.ransomware.live/group/lockbit3",
-            },
-        ],
-        "sector_breakdown": [
-            {"sector": "Healthcare", "count": 3, "pct_of_total": 60.0},
-            {"sector": "Retail", "count": 1, "pct_of_total": 20.0},
-            {"sector": "Finance", "count": 1, "pct_of_total": 20.0},
-        ],
+def test_posts_keep_no_victim_identity():
+    assert set(type(post("Alpha", NOW)).model_fields) == {
+        "group_name",
+        "activity",
+        "country",
+        "discovered",
+        "published",
     }
-    result = _ransomware_watch_context(watch, {"ransomware_live": "ok"})
-    assert result["enabled"] is True
-    assert result["kpis"]["active_groups"] == 2
-    assert result["groups"][0]["sparkline"] is not None
-    assert result["sector_breakdown"][0]["color"]
-    assert result["sector_chart"] is not None

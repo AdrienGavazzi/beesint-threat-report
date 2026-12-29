@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import fsspec
+import polars as pl
 import pytest
 
 from beesint_threat_report import orchestrate
@@ -83,3 +84,11 @@ def test_kev_added_on_the_first_day_of_the_period_is_kept():
     """La CISA date au jour près : comparer à 6 h du matin perdait les ajouts du premier jour."""
     entry = SimpleNamespace(cve_id="CVE-2026-1", date_added=datetime(2026, 12, 21, tzinfo=UTC))
     assert filter_new_entries([entry], END - timedelta(days=7), END)
+
+
+def test_column_empty_for_a_long_time_then_filled_does_not_break_the_source():
+    """polars devinait les types sur 100 lignes : un vendeur renseigné plus loin perdait tout le NVD."""
+    vendors = [None] * 150 + ["sixapart"]
+    records = [SimpleNamespace(model_dump=lambda v=v: {"cve_id": "CVE-2026-1", "vendor": v}) for v in vendors]
+    frame = orchestrate._records_to_frame(records, {"cve_id": pl.Utf8, "vendor": pl.Utf8})
+    assert frame["vendor"].to_list() == vendors

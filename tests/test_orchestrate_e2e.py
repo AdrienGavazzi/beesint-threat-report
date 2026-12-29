@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -86,7 +87,7 @@ def _kev_fixture_within_current_window() -> dict:
     return fixture
 
 
-def _stub_render_pdf(context, output_path):
+def _stub_render_pdf(html, output_path):
     # évite de coupler ce test d'orchestration/S3 à la disponibilité de Pango/GTK sur la
     # machine (cf. CDC §24) — le rendu PDF réel est couvert par test_load_pdf_renderer.py.
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -151,6 +152,12 @@ async def test_orchestrate_e2e_success_writes_all_artifacts_with_run_id(tmp_path
     assert "manifest.json" in keys
     assert "runs/index.json" in keys
     assert any(k.startswith("reports/report-") and run_id in k for k in keys)
+    # la page web et le PDF viennent du même HTML : les deux clés sont dans l'index du run.
+    index_object = _s3_client(moto_server).get_object(Bucket=BUCKET, Key="runs/index.json")
+    entry = json.loads(index_object["Body"].read())[-1]
+    for field, suffix in (("s3_html_key", ".html"), ("s3_pdf_key", ".pdf")):
+        assert entry[field].endswith(suffix)
+        assert entry[field].removeprefix(f"s3://{BUCKET}/") in keys
     assert any(k.startswith("history/nvd/") and run_id in k for k in keys)
     assert any(k.startswith("history/kev/") and run_id in k for k in keys)
     assert any(k.startswith("history/feodo/") and run_id in k for k in keys)

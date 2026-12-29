@@ -1,955 +1,133 @@
-/* BeeSINT Threat Report — feuille de style unique du PDF.
-   Tokens copiés 1:1 de beesint-frontend/src/index.css (thème dark "Intelligence Platform" —
-   à resynchroniser manuellement si la DA change côté frontend, les deux repos sont
-   indépendants, CDC §1). Le PDF partage désormais exactement la même identité visuelle que
-   l'app (fond sombre, Electric Blue, accent gold) plutôt qu'un thème clair "datasheet" séparé. */
+/* Une seule feuille pour la page web et le PDF (WeasyPrint 62.3) : le PDF lit @media print.
+   La marge basse de gauche (période) est dans report.html.j2, seule partie variable.
+   Couleurs, polices et limites de WeasyPrint : voir CLAUDE.md. */
+@font-face{font-family:Overpass;font-weight:400;src:url(fonts/Overpass/Overpass-400.woff2) format("woff2")}@font-face{font-family:Overpass;font-weight:600;src:url(fonts/Overpass/Overpass-600.woff2) format("woff2")}@font-face{font-family:Overpass;font-weight:800;src:url(fonts/Overpass/Overpass-800.woff2) format("woff2")}
+*{box-sizing:border-box}
+:root{--j:#FFC20E;--n:#000;--g:#4B5058;--c:#E4E7EA;--o:#8F620F}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:#fff;color:var(--n);font:400 18px/1.5 Overpass,sans-serif}
+.pg{max-width:1120px;margin:0 auto;padding-left:18px;padding-right:18px}
+h1,h2,h3,p,ul,table,figure{margin:0;padding:0}
+h1{font-size:36px;line-height:1.06;font-weight:800;letter-spacing:-.02em;max-width:17em}
+h2{font-size:28px;line-height:1.12;font-weight:800;letter-spacing:-.015em;max-width:24em}
+h3{font-size:19px;line-height:1.3;font-weight:800;margin:36px 0 10px}
+p{max-width:66ch}
+strong,th{font-weight:600}
+a{color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{text-decoration-thickness:3px}
+a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--n);outline-offset:3px}
+.tete{background:var(--j);padding:22px 0 44px}
+.marque{display:flex;align-items:center;margin:0 0 34px;font-weight:600}
+.marque img{width:38px;height:37px;margin-right:12px}
+.marque span{display:block;line-height:1.25}
+.tete .intro{margin:18px 0 34px;font-size:20px}
+.note{color:var(--g);font-size:16px}
+.cols+.note{margin-top:14px}
+.tete .note{color:var(--n)}
+/* échéances */
+.ech .axe{display:table;table-layout:fixed;width:100%;font-size:15px;line-height:1.2;margin-bottom:6px}
+.ech .axe span{display:table-cell;width:10%;text-align:center}
+.ech .li{padding:9px 0}
+.ech .qui b{display:block;font-weight:600;line-height:1.25}
+.ech .piste{position:relative;height:28px;margin-top:4px;background:rgba(0,0,0,.07)}
+.ech .donne,.ech .tard{position:absolute;top:4px;height:20px}
+.ech .donne{background:#fff;border:2px solid #000}
+.ech .tard{background:#000}
+.ech .mot{position:absolute;top:0;line-height:29px;font-size:16px;font-weight:600;white-space:nowrap}
+.ech .jour{position:absolute;top:-9px;bottom:-9px;width:2px;background:#000}
+.cle{display:flex;flex-wrap:wrap;font-size:16px;margin-top:16px}
+.cle span{display:inline-block;margin:0 24px 6px 0}
+.cle i{display:inline-block;width:26px;height:14px;margin-right:8px;vertical-align:-1px}
+/* sommaire */
+nav{padding:18px 0;font-size:17px;line-height:2}
+nav a{display:inline-block;margin-right:24px}
+section{padding:44px 0 20px}
+section>p,.lead{margin-top:12px}
+/* tableaux */
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:17px;line-height:1.35}
+th{text-align:left;font-size:16px;color:var(--g);padding:0 14px 8px 0;vertical-align:bottom}
+td{padding:11px 14px 11px 0;border-top:1px solid var(--c);vertical-align:top}
+td:last-child,th:last-child{padding-right:0}
+.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+th.r,td.r{padding-right:34px}th.r:last-child,td.r:last-child{padding-right:0}
+.nw{white-space:nowrap}
+.non{font-weight:600}
+tr.fort{background:var(--j)}tr.fort td{background:var(--j);border-top-color:var(--j)}
+tr.fort td:first-child{box-shadow:-10px 0 0 var(--j)}tr.fort td:last-child{box-shadow:10px 0 0 var(--j)}
+.t2{overflow:hidden;padding:0 10px;margin:0 -10px}
+.sub{display:block;color:var(--g);font-size:16px}
+tr.fort .sub{color:#000}
+/* barres horizontales */
+.bh td{border:0;padding:4px 12px 4px 0}
+.bh td.l{width:46%}
+.bh td.n{width:44px;text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.bh .b{height:16px;border-radius:0 4px 4px 0;background:var(--o)}
+/* carte */
+.carte{display:block;width:100%;height:auto;margin-top:22px}
+.carte [data-c]:hover{stroke:#000;stroke-width:2}
+.k-{background:#E4E7EA}.k0{background:#D9AE4E}.k1{background:#B98522}.k2{background:#8F620F}.k3{background:#5F3D04}.k4{background:#2E1B00}
+svg.sem{display:block;width:100%;max-width:520px;height:auto;margin-top:8px}
+svg.sem text{font:400 15px Overpass,sans-serif;fill:#4B5058}
+svg.sem text.v{font-weight:600;fill:#000}
+details{margin-top:18px}
+summary{cursor:pointer;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.cols{columns:3 210px;column-gap:32px;margin-top:12px;font-size:16px;list-style:none}
+.cols li{break-inside:avoid;padding:3px 0}
+.cols b{font-weight:600;float:right;font-variant-numeric:tabular-nums}
+footer{background:#000;color:#fff;padding:28px 0;margin-top:44px}
+#bulle{position:fixed;z-index:9;pointer-events:none;background:#000;color:#fff;font-size:16px;line-height:1.3;padding:7px 11px;border-radius:3px;display:none;max-width:260px}
+@media (max-width:759px){
+ .carte text,.carte line{display:none} svg.sem text{font-size:19px}
+ table.pile thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ table.pile,table.pile tbody,table.pile tr,table.pile td{display:block}
+ table.pile tr{padding:12px 0;border-top:1px solid var(--c)}
+ table.pile tr.fort{background:var(--j);margin:0 -10px;padding:12px 10px}
+ table.pile td{border:0;padding:1px 0;text-align:left}
+ table.pile td[data-l]::before{content:attr(data-l) " ";color:var(--g)}
+ table.pile tr.fort td[data-l]::before{color:#000}
+ table.pile tr.fort td{box-shadow:none!important}
+ table.gr tr{display:flex;flex-wrap:wrap;padding:11px 0;border-top:1px solid var(--c)}
+ table.gr thead tr{border:0;padding:0}
+ table.gr td,table.gr th{border:0;padding:0;flex:0 0 28%}
+ table.gr td:first-child,table.gr th:first-child{flex-basis:44%}
+ table.gr td:last-child{flex-basis:100%;color:var(--g)}table.gr th:last-child{display:none}
+}
+@media (min-width:760px){
+.pg{padding-left:40px;padding-right:40px}
+h1{font-size:60px;line-height:1.02}
+h2{font-size:34px}
+.ech .li{display:flex}.ech .qui{width:34%;padding:0 16px 0 0}.ech .piste{width:66%}
+.ech .axe{margin-left:34%;width:66%}.ech .rep{display:block}
+.duo{display:flex}.duo>*{width:50%}.duo>*:first-child{padding-right:28px}.duo>*:last-child{padding-left:28px}
+}
+@media print{
+.pg{padding-left:40px;padding-right:40px}
+h1{font-size:60px;line-height:1.02}
+h2{font-size:34px}
+.ech .li{display:flex}.ech .qui{width:34%;padding:0 16px 0 0}.ech .piste{width:66%}
+.ech .axe{margin-left:34%;width:66%}.ech .rep{display:block}
+.duo{display:flex}.duo>*{width:50%}.duo>*:first-child{padding-right:28px}.duo>*:last-child{padding-left:28px}
 
-@font-face {
-  font-family: "Syne";
-  src: url("../templates/fonts/Syne/Syne-Regular.woff2") format("woff2");
-  font-weight: 400;
-}
-@font-face {
-  font-family: "Syne";
-  src: url("../templates/fonts/Syne/Syne-Bold.woff2") format("woff2");
-  font-weight: 700;
-}
-@font-face {
-  font-family: "Plus Jakarta Sans";
-  src: url("../templates/fonts/PlusJakartaSans/PlusJakartaSans-Regular.woff2") format("woff2");
-  font-weight: 400;
-}
-@font-face {
-  font-family: "Plus Jakarta Sans";
-  src: url("../templates/fonts/PlusJakartaSans/PlusJakartaSans-Medium.woff2") format("woff2");
-  font-weight: 500;
-}
-@font-face {
-  font-family: "Plus Jakarta Sans";
-  src: url("../templates/fonts/PlusJakartaSans/PlusJakartaSans-SemiBold.woff2") format("woff2");
-  font-weight: 600;
-}
-@font-face {
-  font-family: "JetBrains Mono";
-  src: url("../templates/fonts/JetBrainsMono/JetBrainsMono-Regular.woff2") format("woff2");
-  font-weight: 400;
-}
-@font-face {
-  font-family: "JetBrains Mono";
-  src: url("../templates/fonts/JetBrainsMono/JetBrainsMono-Medium.woff2") format("woff2");
-  font-weight: 500;
-}
-
-:root {
-  --color-bg-base: #090A0F;
-  --color-bg-surface: #12141C;
-  --color-bg-elevated: #1a1f2e;
-  --color-border: #2A2D3A;
-  --color-border-subtle: #0F1520;
-  --color-primary: #0EA5E9;
-  --color-primary-light: #38BDF8;
-  --color-primary-dark: #0284C7;
-  --color-accent-gold: #F59E0B;
-  --color-text-body: #E2E8F0;
-  --color-text-muted: #6B849E;
-  --color-text-mono: #38BDF8;
-  --color-success: #22C55E;
-  --color-warning: #F59E0B;
-  --color-error: #EF4444;
-  --color-on-primary: #090A0F;
-
-  /* Palette catégorielle "entité" (beesint-frontend/src/index.css) — pas encore utilisée avant
-     la section C2 infra (points de carte/barres colorés par rang, cf. pdf_context.py
-     _RANK_COLOR_TOKENS), copiée ici pour rester cohérente avec le reste du fichier (tous les
-     tokens sont dupliqués 1:1 depuis le frontend, cf. commentaire en tête de fichier). */
-  --color-entity-domain: #0EA5E9;
-  --color-entity-ip: #f59e0b;
-  --color-entity-email: #22c55e;
-  --color-entity-username: #06b6d4;
-  --color-entity-organization: #a855f7;
-  --color-entity-certificate: #ec4899;
-  --color-entity-hash-leak: #ef4444;
-  --color-entity-other: #4A6080;
-
-  --font-display: "Syne", sans-serif;
-  --font-sans: "Plus Jakarta Sans", sans-serif;
-  --font-mono: "JetBrains Mono", monospace;
-
-  /* Coins nets sur les cards (kpi-card/chart-card/map-frame) — demande explicite, la DA du
-     rapport PDF ne veut pas de border-radius sur les cards de données. --radius-lg est un token
-     mort (jamais utilisé aujourd'hui) mis à 0 par cohérence. --radius-full inchangé : les chips
-     (.chip) restent des pilules, ce sont des tags, pas des cards. */
-  --radius-sm: 2px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-full: 9999px;
-}
-
-/* WeasyPrint n'est pas un navigateur : @page pilote marges + pied de page récurrent via les
-   margin boxes CSS (`@bottom-center`/`@bottom-left`/`@bottom-right`), syntaxe absente du CSS
-   "navigateur classique" — seul endroit où ce fichier diverge nettement (CDC §24, vérifié
-   empiriquement). Pas de -webkit-print-color-adjust : WeasyPrint n'a aucun comportement
-   d'économie d'encre à contourner, ce hack n'aurait aucun effet ici. */
-@page {
-  size: A4;
-  margin: 2.2cm 1.8cm 2.6cm 1.8cm;
-  /* Le fond de la zone de marge (hors body) reste blanc par défaut chez WeasyPrint tant qu'il
-     n'est pas explicitement posé sur @page lui-même — body{background} seul ne couvre que la
-     zone de contenu, pas les marges. Sans cette ligne, chaque page affiche un cadre blanc
-     autour du contenu sombre. */
-  background: var(--color-bg-base);
-
-  @bottom-left {
-    /* content: url(logo.png) " beesint.com" testé empiriquement (PDF réel généré) : l'image se
-       rend bien, mais à sa résolution native (620x603px) sans AUCUN moyen de la dimensionner —
-       une margin-box @bottom-left/@bottom-right/@bottom-center ne supporte pas de sélecteur
-       imbriqué pour styler le noeud "content" généré (pas de `@bottom-left img { width: ... }`
-       en CSS Paged Media), et width/height posés directement sur la margin-box elle-même n'ont
-       aucun effet sur son contenu généré. Résultat au rendu réel : le logo recouvrait toute la
-       page. Fallback texte seul retenu, cf. CLAUDE.md "WeasyPrint 62.3" pour le détail. */
-    content: "BeeSINT — beesint.com";
-    font-family: var(--font-mono);
-    font-size: 7.5px;
-    color: var(--color-text-muted);
-  }
-  @bottom-right {
-    content: "Sources: NVD, CISA KEV, ip-api.com, abuse.ch";
-    font-family: var(--font-mono);
-    font-size: 7.5px;
-    color: var(--color-text-muted);
-  }
-  @bottom-center {
-    content: counter(page) " / " counter(pages);
-    font-family: var(--font-mono);
-    font-size: 7.5px;
-    color: var(--color-text-muted);
-  }
-  /* Petite marque BeeSINT récurrente en en-tête de chaque page (hors couverture, qui a déjà son
-     propre branding complet) — pour que la source du rapport reste identifiable même si le PDF
-     est repartagé/extrait de son contexte d'origine. */
-  @top-right {
-    content: "BeeSINT — beesint.com";
-    font-family: var(--font-mono);
-    font-size: 7.5px;
-    color: var(--color-text-muted);
-  }
-}
-
-/* Page de garde sans marge : .cover gère son propre padding interne (voir plus bas) pour
-   couvrir tout le format A4 physique, effet "pleine page" plutôt qu'un cadre inséré dans les
-   marges standard du reste du rapport.
-   ANCIEN comportement (`@page :first` + `@bottom-left { content: none; }`) confirmé cassé au
-   rendu réel (CDC Phase P7) : WeasyPrint 62.3 ne fait PAS gagner la déclaration `content` la
-   plus spécifique (`:first`) sur celle de la règle `@page` de base pour une même margin-box —
-   les deux `content:` déclarés sur `@bottom-left` dans deux blocs `@page` séparés ne cascadent
-   pas comme sur un vrai navigateur, la base l'emportait toujours (testé aussi avec
-   `content: "";` en remplacement de `content: none;`, même résultat cassé). Fix : page nommée
-   CSS (`page: cover;` posé sur `.cover`, cf. plus bas) — `@page cover` est un contexte de page
-   totalement distinct de `@page` (pas de fusion de cascade entre les deux à contourner), vérifié
-   empiriquement sur un cas isolé avant d'appliquer ici : la margin-box de la page nommée ne
-   hérite d'aucune déclaration de la page de base. */
-@page cover {
-  margin: 0;
-  background: var(--color-bg-base);
-  @bottom-left { content: none; }
-  @bottom-right { content: none; }
-  @bottom-center { content: none; }
-  @top-right { content: none; }
-}
-
-* {
-  box-sizing: border-box;
-}
-
-html {
-  background: var(--color-bg-base);
-}
-
-body {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  color: var(--color-text-body);
-  background: var(--color-bg-base);
-  line-height: 1.5;
-}
-
-h1, h2, h3 {
-  font-family: var(--font-display);
-  font-weight: 700;
-  margin: 0 0 4px 0;
-}
-
-.section {
-  break-inside: avoid-page;
-  margin-bottom: 28px;
-}
-
-/* Hiérarchie de titres à 3 niveaux (section > sous-section > card), demande explicite : avant
-   ce fix .section-title réécrasait --font-display (Syne, posé par la règle h1,h2,h3) en
-   --font-mono, donc Syne n'atteignait jamais que le <h1> de couverture — le seul écart visuel
-   entre section-title (mono 10px) et chart-card-title (mono 8px, cf. plus bas) était trop
-   faible pour lire un niveau au premier coup d'oeil. Niveau 1 restaure Syne + une taille/couleur
-   nettement au-dessus des deux autres niveaux ; niveau 2 (.subsection-title, nouveau) reprend
-   l'ancien traitement mono/uppercase de niveau 1 (couleur --color-primary-light déjà validée
-   visuellement) pour un sous-regroupement à l'intérieur d'une section ; niveau 3
-   (.chart-card-title, inchangé) reste le plus petit/muted. */
-.section-title {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 15px;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--color-primary);
-  border-bottom: 1px solid var(--color-border);
-  padding-bottom: 5px;
-  margin-bottom: 6px;
-}
-
-.subsection-title {
-  font-family: var(--font-mono);
-  font-weight: 500;
-  font-size: 9px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--color-primary-light);
-  margin-bottom: 4px;
-}
-
-.section-desc {
-  font-size: 9px;
-  color: var(--color-text-muted);
-  line-height: 1.5;
-  margin: 0 0 10px 0;
-  max-width: 90%;
-}
-
-.exec-summary {
-  font-size: 10.5px;
-  color: var(--color-text-body);
-  line-height: 1.65;
-}
-
-/* Breach spotlight — le badge "Verified"/"Sensitive" était collé en fin de phrase (titre +
-   compte + date + badge dans le même <p>), peu lisible. Header row séparé : titre à gauche,
-   badges groupés à droite, comme un vrai en-tête de card plutôt qu'un badge perdu dans le texte. */
-.spotlight-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: 4px;
-}
-.spotlight-header .chart-card-title {
-  margin-bottom: 0;
-}
-.spotlight-badges {
-  font-size: 0;
-  white-space: nowrap;
-}
-.spotlight-badges .badge {
-  margin-left: 5px;
-}
-
-/* Lien source discret (chip, jamais un <a> inline dans une phrase) — cf. macros.html.j2
-   source_link(). Volontairement séparé du texte courant : un lien inline dans un champ texte
-   sourcé d'API externe est ce qui a causé le bug de balise non fermée fuyant sur tout le
-   document (cf. _strip_html en Python) — les liens de ce rapport ne vivent que dans des éléments
-   dédiés comme celui-ci, jamais mêlés à du texte libre. */
-.source-link {
-  display: inline-block;
-  font-family: var(--font-mono);
-  font-size: 8px;
-  color: var(--color-primary-light);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.run-id {
-  font-family: var(--font-mono);
-  font-size: 8px;
-  color: var(--color-text-muted);
-}
-
-/* Page de garde — @page :first n'a plus de marge (ci-dessus), .cover recrée le même inset via
-   padding (box-sizing: border-box global, donc height:29.7cm = pleine page A4 physique reste
-   inchangée par le padding) plutôt que de laisser le contenu toucher le bord physique de la page.
-   height doit égaler la hauteur RÉELLE de la page A4 (29.7cm), pas une valeur arbitraire plus
-   petite : un height:20cm laissait ~9-10cm de la page physique hors de .cover, et .cover .run-id
-   (position:absolute, bottom:1.4cm — voir plus bas) se retrouvait ancré au bas de ce conteneur de
-   20cm au lieu du vrai bas de la page (bug confirmé au rendu réel : le run-id flottait ~9cm
-   au-dessus du bord physique). Avec height:29.7cm, .cover EST la page, donc plus besoin d'un
-   break explicite pour éviter qu'Executive Summary/Source Status ne s'enchaînent sur cette même
-   page 1 (l'ancien commentaire à ce sujet ne s'applique plus) — le break-after ci-dessous reste
-   posé par robustesse si le contenu de .cover venait à raccourcir.
-   .cover lui-même N'EST PAS flex : un enfant `position:absolute` (.run-id ci-dessous) d'un
-   parent `display:flex` ne se rend pas du tout sur WeasyPrint 62.3 (vérifié empiriquement,
-   texte totalement absent du PDF, y compris avec `position:relative` sur le flex parent et
-   `margin-top:auto` comme alternative — les deux confirmés cassés). Le centrage vertical vit
-   dans .cover-inner à la place, .run-id reste un sibling direct de .cover-inner sous .cover
-   (non-flex, position:relative) pour rester positionnable en absolu. */
-.cover {
-  /* `page: cover;` bascule cet élément (et lui seul, un seul run donc une seule page couverte)
-     sur le contexte de page nommé `@page cover` ci-dessus — voir ce bloc pour le WHY. */
-  page: cover;
-  position: relative;
-  height: 29.7cm;
-  padding: 2.2cm 1.8cm 2.6cm 1.8cm;
-  break-after: page;
-  page-break-after: always;
-  background: radial-gradient(circle at 20% 25%, rgba(14, 165, 233, 0.30) 0%, rgba(9, 10, 15, 0) 60%);
-}
-.cover-inner {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.cover-tagline {
-  font-family: var(--font-sans);
-  font-size: 12px;
-  color: var(--color-text-muted);
-  max-width: 70%;
-  line-height: 1.6;
-  margin-top: 4px;
-}
-.cover-logo {
-  width: 48px;
-  height: 48px;
-  object-fit: contain;
-  margin-bottom: 18px;
-}
-.cover .hero-label {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--color-primary);
-  margin-bottom: 10px;
-}
-.cover h1 {
-  font-size: 34px;
-  line-height: 1.15;
-  color: var(--color-text-body);
-}
-.cover .period {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  color: var(--color-text-muted);
-  margin-top: 10px;
-}
-.cover .run-id {
-  /* Offsets inchangés : .cover.padding (ci-dessus) reproduit exactement l'ancienne marge de
-     @page (2.2/1.8/2.6/1.8cm), donc ces offsets depuis le coin de .cover (nouveau containing
-     block via position:relative) retombent au même endroit visuel qu'avant, quand ce bloc
-     était positionné depuis la page elle-même. */
-  position: absolute;
-  bottom: 1.4cm;
-  left: 1.8cm;
-}
-
-/* Sommaire — TOC avec vrais numéros de page (WeasyPrint `target-counter`, vérifié empiriquement
-   fonctionnel sur cette version 62.3 avant d'être appliqué ici). Remplace l'ancien
-   .summary-list (liste statique sans lien ni page réelle) — "Contents" redevient un sommaire pur,
-   les KPI/chart qu'il portait avant vivent maintenant dans Executive Summary (cf.
-   _executive_summary.html.j2).
-   PAS de leader en flex-spacer vide (`flex-grow` sur un enfant flex sans contenu) : vérifié
-   empiriquement cassé sur WeasyPrint 62.3 — un enfant `flex: 1 1 auto`/`flex-grow: 1` sans
-   contenu texte reste à largeur nulle au lieu de consommer l'espace libre du parent (confirmé
-   sur un cas isolé minimal, bug distinct de tous les autres pièges flex déjà documentés dans ce
-   fichier). Fix : `justify-content: space-between` sur `.toc-entry` (titre à gauche, page à
-   droite) + `border-bottom` en pointillés sur la ligne entière — même mécanisme, déjà éprouvé,
-   que l'ancien `.summary-list li`, pas de nouvel élément spacer à faire porter par flex-grow. */
-.toc-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.toc-entry {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  padding: 5px 0;
-  border-bottom: 1px dotted var(--color-border-subtle);
-}
-.toc-link, .toc-page {
-  /* Author stylesheet toujours prioritaire sur le user-agent stylesheet pour une déclaration
-     "normal" (non-!important), quelle que soit la spécificité relative — pas besoin de matcher
-     `a:link` de WeasyPrint pour neutraliser sa couleur/soulignement par défaut. */
-  text-decoration: none;
-}
-.toc-link {
-  font-size: 10px;
-  color: var(--color-text-body);
-}
-.toc-page {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-.toc-page::after {
-  content: target-counter(attr(href), page);
-}
-
-.kpi-grid {
-  /* CSS Grid `repeat(auto-fit, ...)` n'est pas supporté par WeasyPrint (silently ignoré,
-     warning au rendu) — flexbox fait le même travail ("pas de colonne vide" quel que soit le
-     nombre de cards) et est déjà utilisé ailleurs dans ce fichier (.cover) sans problème de
-     rendu.
-     Pas de `gap` ici : `flex-wrap` + `gap` perd silencieusement le gap dès que le wrap force
-     2+ lignes (confirmé au rendu réel sur l'ancien .lineage-grid, cf. CLAUDE.md "WeasyPrint
-     62.3" — la plupart des kpi-grid de ce rapport ne wrappent pas à 3-4 cards, mais rien ne
-     garantit qu'un run futur avec plus de KPI ne les y pousse pas). Spacing porté par la marge
-     de .kpi-card à la place, même pattern margin-over-gap que .lineage-row plus bas.
-     margin-right négatif = largeur d'une marge .kpi-card : sans ça, la marge droite de la
-     dernière card de CHAQUE ligne (pas seulement la vraie dernière du DOM) est comptée dans le
-     calcul flex-grow comme de l'espace "utilisé", donc les cards s'arrêtent 10px avant le bord
-     réel de la card conteneur — confirmé visuellement sur MTTK/C2/ThreatFox/Malicious URLs/
-     Breaches, qui partagent tous cette classe. */
-  display: flex;
-  flex-wrap: wrap;
-  margin-right: -10px;
-}
-.kpi-card {
-  flex: 1 1 120px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  padding: 10px 12px;
-  margin: 0 10px 10px 0;
-  position: relative;
-}
-.kpi-card .value {
-  font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--color-primary-light);
-}
-/* Contents-page KPI cards colored to match their corresponding line in the run-history chart
-   below them (_LINE_SERIES_COLORS in pdf_context.py) — every KPI rendered identically blue
-   regardless of metric was a confirmed mismatch at the real render. Malicious URLs isn't one of
-   the 3 history-chart lines (own scale/trend-chart) so it keeps the default primary-light. */
-.kpi-card--cve .value { color: var(--color-primary); }
-.kpi-card--kev .value { color: var(--color-warning); }
-.kpi-card--c2 .value { color: #A78BFA; } /* matches _LINE_SERIES_COLORS["c2"], not a design token */
-/* Run ID (Lineage section) — un UUID complet (36 caractères) ne tient pas dans le gabarit KPI
-   standard (flex-basis 120px) même à 12px mono : l'ellipsis précédente le cachait à moitié.
-   .kpi-card--wide double le flex-basis pour que cette card seule s'étale sur 2 colonnes du
-   même flex-wrap row (pas besoin de wrapper séparé), assez large pour afficher les 36
-   caractères sans troncature à 12px JetBrains Mono. */
-.kpi-card--wide {
-  flex-basis: 260px;
-}
-/* MTTK empty state (sample_size == 0) : seule la card "CISA remediation window" survit dans le
-   kpi-grid (average/median/sample-size restent gated derrière sample_size > 0, gate volontaire
-   "no fake zeros", ne pas y toucher) — sans flex-grow, cette unique card hériterait quand même du
-   flex:1 1 120px par défaut et s'étirerait sur toute la largeur du kpi-grid (donc du chart-card
-   parent, déjà lui-même étiré plein-largeur car seul enfant de .chart-row), lisant comme une
-   grande card plate plutôt qu'un état à une seule métrique assumé. flex-grow:0 + largeur fixe
-   la garde compacte, cohérente avec la taille des autres kpi-card du rapport. */
-.kpi-card--solo {
-  flex: 0 0 220px;
-}
-/* Explication de l'état vide, attachée directement à la card plutôt que flottant en paragraphe
-   .section-desc pleine largeur sous .chart-row (l'ancien rendu) — même vocabulaire visuel que
-   .chart-card-title (font-mono, muted) mais en italique/plus petit pour signaler "note", pas
-   "titre". margin-top serré (6px, pas 10px) : elle doit lire comme rattachée au kpi-grid
-   au-dessus, pas comme un second bloc de texte indépendant. */
-.chart-empty-note {
-  font-style: italic;
-  font-size: 10px;
-  color: var(--color-text-muted);
-  margin: 6px 0 0;
-  line-height: 1.4;
-}
-.kpi-trend {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 500;
-  margin-top: 2px;
-}
-.kpi-card .value--run-id {
-  font-size: 12px;
-  font-family: var(--font-mono);
-  letter-spacing: -0.02em;
-  white-space: nowrap;
-  overflow: visible;
-  display: block;
-}
-.kpi-card .label {
-  font-family: var(--font-mono);
-  font-size: 8px;
-  text-transform: uppercase;
-  color: var(--color-text-muted);
-}
-.kpi-spark {
-  margin-top: 4px;
-  line-height: 0;
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-  /* Chaque table de ce rapport suit directement un .kpi-grid/.chart-row/.map-frame (jamais du
-     texte courant) — un margin-top générique ici couvre tous les cas sans ajuster chaque
-     template un par un (les cards au-dessus ont déjà leur propre spacing bas via .kpi-card/
-     .chart-card margin, .map-frame margin-top, donc ce n'est pas redondant : sans cette règle,
-     la table touchait directement le bord de la card précédente, confirmé au rendu réel). */
-  margin-top: 14px;
-}
-th {
-  /* font-weight explicite : le poids "bold" (700) par défaut du user-agent stylesheet sur
-     <th> n'existe pas en JetBrains Mono (seuls 400/500 sont embarqués) — sans ce reset,
-     WeasyPrint retombe sur le générique "monospace" -> Courier New système (police de
-     fallback interdite, cf. lot 5 "aucune police système de fallback"). */
-  font-family: var(--font-mono);
-  font-weight: 500;
-  font-size: 8px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--color-text-muted);
-  text-align: left;
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--color-border);
-}
-td {
-  font-size: 9.5px;
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--color-border-subtle);
-  vertical-align: top;
-}
-td.mono, th.mono {
-  font-family: var(--font-mono);
-}
-tbody tr:nth-child(even) {
-  /* --color-border-subtle est presque invisible sur --color-bg-base (contraste trop faible
-     entre les deux tons de noir) — sur la table CVE (lignes de 8-12 lignes de description
-     enveloppée), le seul border-bottom ne suffisait pas à distinguer une ligne de la
-     suivante. Le zébrage résout ça sans dépendre du contraste de la bordure. */
-  background: var(--color-bg-surface);
-}
-
-/* Largeurs de colonnes de la table C2 — dates raccourcies via `| fmt_date_short` ("05 Mar
-   2026" au lieu d'un ISO complet), donc Malware family / ASN peuvent récupérer l'espace libéré
-   plutôt que de laisser les colonnes se partager l'espace à parts égales par défaut.
-   8 colonnes depuis l'ajout de "MITRE ATT&CK" (col 5, chips de technique — a besoin de plus de
-   place que les colonnes de date) : IP/Country/ASN/Malware family/MITRE/First seen/Last online/
-   Signals. */
-.c2-table th:nth-child(1), .c2-table td:nth-child(1) { width: 12%; }
-.c2-table th:nth-child(2), .c2-table td:nth-child(2) { width: 9%; }
-.c2-table th:nth-child(3), .c2-table td:nth-child(3) { width: 14%; }
-.c2-table th:nth-child(4), .c2-table td:nth-child(4) { width: 14%; }
-.c2-table th:nth-child(5), .c2-table td:nth-child(5) { width: 18%; }
-.c2-table th:nth-child(6), .c2-table td:nth-child(6) { width: 11%; }
-.c2-table th:nth-child(7), .c2-table td:nth-child(7) { width: 11%; }
-/* 8e colonne "Signals" (Spamhaus dot + badge GreyNoise, lot enrichissement C2). */
-.c2-table th:nth-child(8), .c2-table td:nth-child(8) { width: 11%; }
-
-.badge {
-  /* font-weight explicite : un badge dans .kpi-card .value (font-weight:700) hériterait ce
-     700 en JetBrains Mono (non embarqué en 700) -> fallback système, même raison que les
-     règles th et .section-title ci-dessus. */
-  display: inline-block;
-  font-family: var(--font-mono);
-  font-weight: 500;
-  font-size: 7.5px;
-  text-transform: uppercase;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-}
-.badge-error {
-  background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
-}
-.badge-neutral {
-  background: var(--color-bg-elevated);
-  color: var(--color-text-muted);
-}
-.badge-warning {
-  background: rgba(245, 158, 11, 0.15);
-  color: var(--color-warning);
-}
-.badge-success {
-  background: rgba(34, 197, 94, 0.15);
-  color: var(--color-success);
-}
-
-.trend-up { color: var(--color-error); }
-.trend-down { color: var(--color-success); }
-
-/* Statut des sources — même mapping statut→couleur que SourceStatusBadges.tsx côté frontend
-   (ok=success, skipped*=muted, sinon=error), pour que web et PDF s'accordent visuellement.
-   Volontairement en inline-block + margin plutôt qu'en flexbox imbriqué (flex + gap dans un
-   flex-wrap parent a produit un chevauchement de texte entre badges, vérifié empiriquement
-   sur WeasyPrint 62.3) — inline-block est un mécanisme de wrap plus ancien et plus robuste
-   pour ce cas simple de "mots qui passent à la ligne". */
-.source-badges {
-  font-size: 0; /* neutralise l'espace blanc entre inline-block adjacents dans le HTML source */
-}
-.source-badge {
-  display: inline-block;
-  font-family: var(--font-mono);
-  font-size: 8px;
-  white-space: nowrap;
-  padding: 3px 8px;
-  margin: 0 5px 5px 0;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-surface);
-}
-.source-dot {
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  margin-right: 5px;
-  vertical-align: middle;
-}
-.source-name {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--color-text-body);
-  margin-right: 4px;
-}
-.source-value {
-  color: var(--color-text-muted);
-}
-.source-ok .source-dot { background: var(--color-success); }
-.source-failed .source-dot { background: var(--color-error); }
-.source-skipped .source-dot { background: var(--color-text-muted); }
-
-/* Colonne "Signals" du tableau C2 — la confirmation Spamhaus DROP/EDROP était un point séparé
-   à côté du badge GreyNoise (2 éléments visuels pour 1 seule colonne, lu comme une puce
-   parasite devant le texte). Fusionnée dans le badge lui-même via une bordure gauche colorée :
-   1 seul élément, le titre garde le détail au survol. */
-.badge--spamhaus-ok { border-left: 2px solid var(--color-success); padding-left: 5px; }
-.badge--spamhaus-off { border-left: 2px solid var(--color-border); padding-left: 5px; }
-
-/* Chips pour top pays / top vendors — remplace un bar-chart CSS (supprimé) qui rendait mal
-   sur ce type de données : la quasi-totalité des entrées ont count=1, un bar-chart affichait
-   alors 7-8 barres visuellement identiques sans rien communiquer qu'un chiffre ne dise déjà.
-   Volontairement en inline-block + margin (même contrainte que .source-badge ci-dessus, pas
-   de flexbox imbriqué — vérifié empiriquement bugué sur WeasyPrint 62.3). */
-.chip-list {
-  font-size: 0;
-}
-.chip {
-  display: inline-block;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--color-text-body);
-  white-space: nowrap;
-  padding: 4px 10px;
-  margin: 0 6px 6px 0;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-surface);
-}
-/* La valeur numérique doit se distinguer du libellé au premier coup d'oeil (avant : même poids
-   visuel que le nom de l'item, difficile de comparer les quantités d'un coup d'oeil) — couleur
-   primaire + poids fort au lieu du gris muted précédent. Partagée par .chip-list ET
-   .chart-legend-item (C2 breakdowns, CVE/Breaches severity split), même langage visuel partout. */
-.chip-count {
-  color: var(--color-primary-light);
-  font-weight: 700;
-  font-size: 1.05em;
-  margin-left: 6px;
-}
-.chip-lead {
-  border-color: var(--color-primary);
-  background: rgba(14, 165, 233, 0.08);
-}
-.chip-lead .chip-count {
-  color: var(--color-primary-light);
-}
-
-.col-count {
-  text-align: right;
-}
-
-/* Cartes de charts (donut, histogramme, line chart, carte) — même mécanique flexbox que
-   .kpi-grid ci-dessus (pas de repeat(auto-fit,...), non supporté par WeasyPrint). Pas de `gap`
-   ici non plus, même raison que .kpi-grid : spacing porté par la marge de .chart-card.
-   margin-right négatif = même fix que .kpi-grid ci-dessus (compense la marge droite du dernier
-   enfant de chaque ligne, sinon la ligne s'arrête 16px avant le bord réel de la card conteneur). */
-.chart-row {
-  display: flex;
-  flex-wrap: wrap;
-  margin-top: 10px;
-  margin-right: -20px;
-}
-.chart-card {
-  flex: 1 1 200px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  padding: 14px 16px;
-  margin: 0 20px 20px 0;
-}
-/* Variante pleine largeur — même marge droite que .chart-card (20px) pour que le margin-right
-   négatif de .chart-row ci-dessus compense correctement les deux variantes de la même façon et
-   atteigne le vrai bord droit du conteneur. */
-.chart-card--full {
-  flex: 1 1 100%;
-  margin: 0 20px 20px 0;
-}
-.chart-card-title {
-  font-family: var(--font-mono);
-  font-size: 8px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--color-text-muted);
-  margin-bottom: 8px;
-}
-.chart-legend {
-  font-size: 0; /* neutralise l'espace blanc entre inline-block adjacents, même pattern que .chip-list */
-  margin-top: 8px;
-}
-.chart-legend-item {
-  display: inline-block;
-  font-family: var(--font-mono);
-  font-size: 8px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-  margin: 0 10px 4px 0;
-}
-.chart-legend-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  margin-right: 4px;
-  vertical-align: middle;
-}
-/* Donut + légende côte à côte (severity split) plutôt que légende empilée dessous — il restait de
-   l'espace horizontal inexploité dans la card. Simple flex row à 2 enfants, pas de wrap imbriqué
-   (le cas qui casse sur WeasyPrint 62.3 concerne des enfants wrap avec gap, pas une paire fixe). */
-.donut-row {
-  display: flex;
-  align-items: center;
-  /* 18px -> 32px -> 48px : toujours trop collé au rendu réel malgré 32px (le cercle du donut a
-     lui-même un rayon large, peu de marge visuelle restait). Paire fixe à 2 enfants (pas de
-     wrap), donc gap reste fiable ici — ce n'est pas le bug flex-wrap+gap documenté plus haut. */
-  gap: 68px;
-  padding-left: 4px;
-  /* Légende poussée pour exploiter l'espace libre à droite du donut plutôt que de rester
-     collée contre lui — safe ici aussi : toujours 2 enfants fixes, jamais de wrap. */
-  justify-content: space-between;
-}
-.donut-row .chart-legend {
-  font-size: inherit;
-  margin-top: 0;
-  margin-left: 8px;
-  flex: 1 1 auto;
-}
-.donut-row .chart-legend-item {
-  display: block;
-  margin: 0 0 8px 0;
-}
-.map-frame {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background: var(--color-bg-elevated);
-  margin-top: 10px;
-  padding: 10px;
-}
-.map-frame svg {
-  /* Pas de width/height fixes sur la racine <svg> (pdf_context.py) : seule cette règle pilote la
-     taille réelle, pour que la carte remplisse la largeur de la card plutôt que de rendre en
-     dessous de l'espace disponible (bug confirmé au rendu réel). */
-  width: 100%;
-  height: auto;
-  display: block;
-}
-
-/* Même bug que .map-frame svg ci-dessus, sur les 2 autres charts rendus en pleine largeur de
-   section (chart-card avec la classe .chart-card--full, cf. templates _executive_summary.html.j2 /
-   _malicious_urls.html.j2) : leur <svg> pose width/height en attributs fixes (pdf_context.py,
-   px absolus) qui ne remplissaient qu'une fraction de la largeur réelle de la card au rendu réel
-   (bug confirmé visuellement, pas seulement en lecture de CSS) — seul .map-frame svg avait cette
-   règle jusqu'ici. .history-line-chart/.area-chart sont les classes posées sur la racine <svg>
-   par _build_history_line_chart_svg/_build_area_chart_svg (pdf_context.py). */
-.chart-card svg.history-line-chart,
-.chart-card svg.area-chart {
-  width: 100%;
-  height: auto;
-  display: block;
-}
-
-/* CVSS x EPSS scatter (New Critical CVEs) — vit maintenant dans sa propre .chart-row en
-   .chart-card--full (pleine largeur de section, ~700px+), bien plus large que le viewBox natif
-   du SVG (350px avec la colonne sparkline) — sans max-width, width:100% étire le graphe (points,
-   axes, fonts) à 2x sa taille prévue, même bug de stretch que .sector-bar-chart/.stacked-bar
-   ci-dessus sur cette même classe de composant. */
-.chart-card svg.epss-scatter {
-  width: 100%;
-  max-width: 350px;
-  height: auto;
-  display: block;
-}
-/* Légende sous la carte C2 (formes par malware family — la couleur des points est portée par
-   l'IP, cf. pdf_context.py _family_shape_map/_build_shape_icon_svg, CDC Phase P4) — réutilise
-   .chart-legend/.chart-legend-item déjà défini ci-dessus plutôt qu'un composant dédié. */
-.map-legend {
-  margin-top: 8px;
-}
-.chart-legend-item .shape-icon {
-  vertical-align: middle;
-  margin-right: 4px;
-}
-
-/* Barre empilée horizontale (C2 infra : malware family/ASN/ports, cf. pdf_context.py
-   _build_stacked_bar_svg) — même piège de largeur fixe SVG que .map-frame svg/.history-line-chart
-   ci-dessus : la fonction posait encore width/height en attributs fixes sur la racine <svg>
-   jusqu'à récemment (ignore toute règle CSS voulant les override, cf. CLAUDE.md "WeasyPrint
-   62.3"), rendant cette règle inerte — corrigé côté Python (attributs retirés, viewBox seul).
-   max-width : .breakdown-col (Top ASN) fait ~260-350px, un peu plus étroit que le viewBox natif
-   320px — sans plafond le SVG peut déborder légèrement de sa colonne. */
-.stacked-bar {
-  width: 100%;
-  max-width: 320px;
-  height: auto;
-  display: block;
-  margin-bottom: 6px;
-}
-
-/* Bar chart horizontal (Ransomware Watch : secteurs ciblés, cf. pdf_context.py
-   _build_sector_bar_chart_svg) — même piège de largeur fixe SVG que .stacked-bar ci-dessus.
-   Vit maintenant dans un .breakdown-col standard (~260-350px, cf. plus bas) comme les autres
-   bar charts de sa famille (malware family/top ASN, .stacked-bar) plutôt que dans une card
-   flex-basis:100% isolée — max-width aligné sur le viewBox natif du SVG (320px par défaut,
-   même valeur que .stacked-bar) pour ne pas étirer le graphe au-delà de sa taille prévue. */
-.sector-bar-chart {
-  width: 100%;
-  max-width: 320px;
-  height: auto;
-  display: block;
-  margin-bottom: 6px;
-}
-
-/* Même piège de largeur fixe SVG que .map-frame svg/.stacked-bar ci-dessus, sur les mini bar
-   charts (Breaches This Week, Top Countries, THREAT TYPE BREAKDOWN — _build_mini_bar_chart_svg)
-   et l'histogramme CVSS (_build_cvss_histogram_svg), tous deux dans pdf_context.py — même fix
-   Python que .stacked-bar ci-dessus (attributs width/height retirés de la racine <svg>).
-   Sélecteur SANS ancêtre `.chart-card` (contrairement à la version précédente de cette règle) :
-   top_countries_chart vit dans une simple <section>, jamais dans une `.chart-card` — l'ancienne
-   règle scopée `.chart-card svg.mini-bar-chart` ne matchait donc jamais ce cas, override mort.
-   max-width par builder : plafonne au viewBox natif (width param par défaut de chaque fonction)
-   pour ne pas étirer le graphe au-delà de sa taille prévue dans un conteneur pleine largeur. */
-svg.mini-bar-chart {
-  width: 100%;
-  max-width: 340px;
-  height: auto;
-}
-svg.cvss-histogram {
-  width: 100%;
-  max-width: 280px;
-  height: auto;
-}
-
-/* Malware family / Top ASN / Open ports (C2 infra) — même bug flex-wrap+gap documenté sur
-   .kpi-grid/.chart-row plus haut, même fix (marge sur les colonnes plutôt que gap sur le
-   parent). 2 colonnes par ligne (flex-basis ~45% laisse de la place à la marge droite sans
-   calc(), non fiable sur WeasyPrint 62.3 pour ce genre d'expression).
-   margin-right négatif : même fix que .kpi-grid/.chart-row ci-dessus. */
-.breakdown-grid {
-  display: flex;
-  flex-wrap: wrap;
-  margin-top: 4px;
-  margin-right: -20px;
-}
-.breakdown-col {
-  flex: 1 1 45%;
-  min-width: 260px;
-  margin: 0 20px 20px 0;
-}
-
-/* Section lineage — refonte "liste sobre" (plus de card look) : ces lignes ne sont pas des KPI,
-   elles ne doivent pas visuellement ressembler à des KPI/données de menace (cf. CDC Phase B point
-   10). Remplace l'ancien .lineage-grid/.lineage-card (bordures + fond de card par source) par une
-   liste groupée par catégorie (cf. pdf_context.py _sources_by_category), libellés font-mono petite
-   taille, séparateurs fins border-bottom au lieu de bordures de card, aucun fond différent du
-   reste de la page.
-   IMPORTANT — nouveau bug WeasyPrint 62.3 confirmé au rendu réel (distinct de flex-wrap+gap déjà
-   documenté ailleurs dans ce fichier, celui-ci touche un flex row SANS wrap) : un enfant flex avec
-   `flex: 0 0 220px` (.lineage-row-name) et un texte plus large que 220px ne wrap PAS son texte dans
-   la boîte contrainte comme sur un navigateur — le texte déborde à sa largeur de contenu naturelle,
-   ce qui "avale" visuellement le `gap` du parent (les 3 colonnes se retrouvent collées, comme si
-   gap:0). Fix : plus de `gap` ici, marge explicite sur les colonnes (même pattern margin qu'ailleurs
-   dans ce fichier) + `white-space:nowrap; overflow:hidden; text-overflow:ellipsis` sur les colonnes
-   à largeur fixe pour forcer une troncature au lieu d'un débordement. */
-.lineage-list {
-  margin-top: 6px;
-}
-.lineage-group {
-  margin-bottom: 14px;
-}
-.lineage-group-title {
-  font-family: var(--font-mono);
-  font-size: 8.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--color-text-muted);
-  margin: 0 0 4px 0;
-}
-.lineage-row {
-  display: flex;
-  align-items: baseline;
-  padding: 5px 0;
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-.lineage-row-name {
-  flex: 0 0 200px;
-  font-size: 9.5px;
-  color: var(--color-text-body);
-  margin-right: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.lineage-row-url {
-  flex: 1 1 auto;
-  font-family: var(--font-mono);
-  font-size: 8px;
-  color: var(--color-primary-light);
-  margin-right: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.lineage-row-note {
-  flex: 0 0 200px;
-  font-size: 8.5px;
-  color: var(--color-text-muted);
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Bloc de branding en clôture du rapport (après Lineage) — pour que le PDF reste identifiable
-   même partagé/extrait sans son en-tête (@top-right du @page, cf. plus haut). */
-.report-footer-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 24px;
-  padding-top: 16px;
-  border-top: 1px solid var(--color-border-subtle);
-}
-.report-footer-brand img {
-  width: 24px;
-  height: 24px;
-  object-fit: contain;
-}
-.report-footer-brand-text {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  color: var(--color-text-muted);
-}
-.report-footer-brand-text strong {
-  color: var(--color-text-body);
-  font-weight: 600;
+@page{size:A4;margin:14mm 14mm 16mm;@bottom-right{content:counter(page) " of " counter(pages);font:400 9pt Overpass;color:#4B5058}}
+@page une{margin:13mm 14mm 11mm;background:#FFC20E;@bottom-left{content:none}@bottom-right{content:none}}
+.tete{page:une;background:none;padding:0;break-after:page}
+.pg{padding-left:0;padding-right:0;max-width:none}
+body{background:none;font-size:10.5pt;line-height:1.42}
+h1{font-size:33pt}h2{font-size:20pt}h3{font-size:12.5pt;margin:15pt 0 4pt;break-after:avoid}
+.marque{margin-bottom:22pt}
+.tete .intro{font-size:12.5pt;margin:12pt 0 20pt}
+.note,.cle,.ech .axe,.ech .mot,.sub,th{font-size:9.5pt}
+table{font-size:9.6pt;margin-top:8pt}td{padding-top:3pt;padding-bottom:3pt}#patch td:first-child{width:29%}
+.bh td{padding:2pt 8pt 2pt 0}.bh .b{height:11px}
+.ech .li{padding:10pt 0}.carte{margin-top:10pt}
+section{padding:0 0 14pt}
+section.saut{break-before:page}section>p{max-width:none}#patch td strong{font-size:9.6pt}
+tr,figure,.duo>*{break-inside:avoid}h2{break-after:avoid}
+tr.fort td:first-child{padding-left:6pt}tr.fort td:last-child{padding-right:6pt}
+.cols,.bh{break-inside:avoid}.carte{width:86%;margin-left:auto;margin-right:auto}.note{max-width:none}
+#sources td{padding-top:2.4pt;padding-bottom:2.4pt}#sources td:first-child{width:36%}#sources td:last-child{width:38%}#patch td:nth-child(2){width:48%}#new td:first-child{width:62%}
+nav,#bulle,summary{display:none}
+.cols{font-size:9pt;columns:4;column-gap:16pt;margin-top:8pt}.cols li{padding:1.5pt 0}
+footer{background:none;color:#000;padding:0;margin:0}
+.t2{overflow:visible;padding:0;margin:0}
 }

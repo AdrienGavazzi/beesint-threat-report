@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 # ponytail: mapping fait à la main (pas de fetch du bundle STIX complet — vérifié 47 Mo pour
-# un besoin de ~20 lignes, largement disproportionné) — même esprit que cwe_names.py : pas de
+# un besoin de ~20 lignes, largement disproportionné) : pas de
 # base MITRE complète embarquée, fallback liste vide si la famille n'est pas dans la table.
 # Techniques sourcées manuellement depuis les pages Software de attack.mitre.org (comportement
 # de delivery/C2 le plus caractéristique de chaque famille, pas exhaustif).

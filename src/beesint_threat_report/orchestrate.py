@@ -39,7 +39,7 @@ from beesint_threat_report.load.pdf_context import (
     build_malicious_url_items,
     build_pdf_context,
 )
-from beesint_threat_report.load.pdf_renderer import render_pdf
+from beesint_threat_report.load.pdf_renderer import render_html, render_pdf
 from beesint_threat_report.publish.telemetry import log_run_summary, sentry_breadcrumb_run_step
 from beesint_threat_report.publish.webhook import publish_status
 from beesint_threat_report.transform import dedup, diffing, geoloc, mttk, ranking
@@ -120,7 +120,9 @@ def _records_to_frame(records: list, schema: dict) -> pl.DataFrame:
     if not records:
         return pl.DataFrame(schema=schema)
     rows = [r.model_dump() for r in records]
-    df = pl.DataFrame(rows).select(list(schema.keys()))
+    # infer_schema_length=None : par défaut polars devine les types sur les 100 premières lignes,
+    # un champ vide jusque-là puis rempli (ex. "vendor") faisait échouer toute la source.
+    df = pl.DataFrame(rows, infer_schema_length=None).select(list(schema.keys()))
     # colonne optionnelle (ex. "vendor") a None sur TOUTES les lignes du batch -> polars
     # infere Null au lieu du dtype declare (Utf8), et le schema pandera strict
     # (validate_cve_frame etc.) rejette ensuite "expected String, got Null". Cast cible
@@ -817,6 +819,23 @@ def _unavailable_metrics(sources_status: dict[str, str]) -> list[str]:
     )
 
 
+def _store_report_file(
+    local_path: Path, relative_path: str, content_type: str, base_path: str, storage_options: dict | None
+) -> str:
+    """Range un fichier rendu à côté des autres rapports (disque ou S3) et rend sa clé."""
+    if storage_options is None:
+        final_path = Path(base_path) / relative_path
+        final_path.parent.mkdir(parents=True, exist_ok=True)
+        local_path.replace(final_path)
+        return str(final_path)
+    import fsspec
+
+    remote_path = f"{base_path}/{relative_path}"
+    fsspec.filesystem("s3", **storage_options).put_file(str(local_path), remote_path, ContentType=content_type)
+    local_path.unlink(missing_ok=True)
+    return remote_path
+
+
 def _drop_keyed_url_breadcrumb(crumb: dict, _hint: dict) -> dict | None:
     return None if "/files/exports/" in str(crumb.get("data") or "") else crumb
 
@@ -949,9 +968,6 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
             else pl.DataFrame(schema={**_CVE_EMPTY_SCHEMA, "kev_date_added": pl.Datetime})
         )
         mean_time_to_kev = mttk.compute_mean_time_to_kev(joined)
-        median_time_to_kev = mttk.compute_median_time_to_kev(joined)
-        mttk_sample_size = joined.height
-        kev_remediation_window_days = mttk.compute_mean_remediation_window_days(kev_df)
 
         # EPSS AVANT le classement : sur toutes les critiques et les KEV du run (quelques centaines,
         # par lots de 100), sinon le top 10 est choisi sans savoir ce qui est réellement attaqué.
@@ -1030,6 +1046,7 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
         )
         ransomware_victim_count = len(ransomware_posts_week)
 
+        untrusted_trends = _untrusted_trends(sources_status, previous_entry, period_start, period_end)
         report_kpis = kpis_module.compute_kpis(
             cve_df,
             kev_df,
@@ -1040,7 +1057,7 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
             threatfox_iocs=threatfox_iocs,
             ransomware_active_groups_count=ransomware_active_groups_count,
             ransomware_victim_count=ransomware_victim_count,
-            untrusted_trends=_untrusted_trends(sources_status, previous_entry, period_start, period_end),
+            untrusted_trends=untrusted_trends,
         )
 
         top_cves = _build_top_cves(ranked_cves, kev_df, epss_data)
@@ -1122,58 +1139,55 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
         # mettre à jour `status` qu'après coup, sur un JSON déjà écrit sur disque (schéma
         # incohérent entre le fichier écrit et manifest.json/webhook, cf. §4 CDC "un seul
         # schéma de données à maintenir").
-        s3_pdf_key = None
+        s3_pdf_key: str | None = None
+        s3_html_key: str | None = None
+        report_name = f"reports/report-{period_end_str}-{run_id}"
         try:
-            local_pdf_path = Path(settings.local_data_dir) / f".tmp-pdf-{run_id}.pdf"
-            local_pdf_path.parent.mkdir(parents=True, exist_ok=True)
-            # Historique pour les sparklines PDF — lecture read-only de runs/index.json avant
-            # append (finalize_manifest_and_index() lit/écrit ce même fichier plus loin dans le
-            # run, aucun conflit d'ordre puisque cette lecture ne fait qu'ajouter le point courant
-            # en mémoire, jamais d'écriture ici).
-            history_entries = sorted(run_index, key=lambda r: r.get("period_end", ""))[-7:]
-            pdf_context = build_pdf_context(
-                run_id=run_id,
-                period_start=period_start,
-                period_end=period_end,
-                generated_at=datetime.now(UTC),
-                kpis=report_kpis,
-                critical_items=top_cves,
-                kev_df=kev_df,
-                epss_by_id=epss_data,
-                mttk_median_days=median_time_to_kev,
-                mttk_sample_size=mttk_sample_size,
-                kev_remediation_window_days=kev_remediation_window_days,
-                feodo_df=ip_frame,
-                c2_items=c2_items,
-                malicious_url_items=malicious_url_items,
-                malicious_url_pool_total=url_frame.height,
-                malware_family_pool=malware_family_pool_items,
-                asn_pool=asn_pool_items,
-                threat_type_pool=threat_type_pool_items,
-                breach_items=breach_items,
-                pipeline_duration_seconds=pipeline_duration_seconds,
-                sources_status=sources_status,
-                is_cold_start=is_cold_start,
-                history_entries=history_entries,
-                ransomware_watch=ransomware_watch_context,
+            html = render_html(
+                build_pdf_context(
+                    run_id=run_id,
+                    period_start=period_start,
+                    period_end=period_end,
+                    generated_at=datetime.now(UTC),
+                    kpis=report_kpis,
+                    cve_df=cve_df,
+                    critical_items=top_cves,
+                    kev_df=kev_df,
+                    epss_by_id=epss_data,
+                    ip_frame=ip_frame,
+                    c2_items=c2_items,
+                    url_frame=url_frame,
+                    malware_family_pool=malware_family_pool_items,
+                    breach_items=breach_items,
+                    breaches_count=breaches_new_count,
+                    breaches_accounts=breaches_total_accounts_exposed,
+                    ransomware_posts_week=ransomware_posts_week,
+                    ransomware_posts_history=ransomware_posts_history,
+                    sources_status=sources_status,
+                    previous_kev_count=(
+                        previous_entry.get("kev_new_count")
+                        if previous_entry and "kev" not in untrusted_trends
+                        else None
+                    ),
+                )
             )
-            render_pdf(pdf_context, local_pdf_path)
-
-            if storage_options is None:
-                final_path = Path(base_path) / f"reports/report-{period_end_str}-{run_id}.pdf"
-                final_path.parent.mkdir(parents=True, exist_ok=True)
-                local_pdf_path.replace(final_path)
-                s3_pdf_key = str(final_path)
-            else:
-                import fsspec
-
-                fs = fsspec.filesystem("s3", **storage_options)
-                remote_path = f"{base_path}/reports/report-{period_end_str}-{run_id}.pdf"
-                fs.put(str(local_pdf_path), remote_path)
-                local_pdf_path.unlink(missing_ok=True)
-                s3_pdf_key = remote_path
+            local_dir = Path(settings.local_data_dir)
+            local_dir.mkdir(parents=True, exist_ok=True)
+            for extension, content_type in (("html", "text/html; charset=utf-8"), ("pdf", "application/pdf")):
+                local_path = local_dir / f".tmp-report-{run_id}.{extension}"
+                if extension == "html":
+                    local_path.write_text(html, encoding="utf-8")
+                else:
+                    render_pdf(html, local_path)
+                key = _store_report_file(
+                    local_path, f"{report_name}.{extension}", content_type, base_path, storage_options
+                )
+                if extension == "html":
+                    s3_html_key = key
+                else:
+                    s3_pdf_key = key
         except Exception:
-            logger.exception("load: échec rendu PDF, run marqué partial")
+            logger.exception("load: échec rendu web/PDF, run marqué partial")
             report_status = "partial" if report_status == "success" else report_status
 
         payload = build_report_payload(
@@ -1221,6 +1235,7 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
             kpis=report_kpis,
             s3_json_key=s3_json_key,
             s3_pdf_key=s3_pdf_key,
+            s3_html_key=s3_html_key,
             s3_parquet_keys=s3_parquet_keys,
             pipeline_duration_seconds=pipeline_duration_seconds,
             base_path=base_path,
@@ -1334,6 +1349,7 @@ def finalize_manifest_and_index(
     epss_high_priority_count: int = 0,
     breaches_new_count: int = 0,
     breaches_total_accounts_exposed: int = 0,
+    s3_html_key: str | None = None,
 ) -> dict:
     run_entry = {
         "run_id": run_id,
@@ -1360,6 +1376,7 @@ def finalize_manifest_and_index(
         "pipeline_duration_seconds": pipeline_duration_seconds,
         "s3_json_key": s3_json_key,
         "s3_pdf_key": s3_pdf_key,
+        "s3_html_key": s3_html_key,
         "s3_parquet_keys": s3_parquet_keys,
         "skip_email": skip_email,
         "github_run_id": github_run_id,
