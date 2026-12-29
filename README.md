@@ -5,7 +5,7 @@
 
 Pipeline ETL hebdomadaire de cyber threat intelligence : agrège CVE critiques (NVD), vulnérabilités
 exploitées activement (CISA KEV), infrastructure C2 active et URLs malveillantes (abuse.ch), les
-valide/transforme avec Polars + Pydantic + Pandera, puis publie un rapport (JSON + PDF + historique
+valide/transforme avec Polars + Pydantic + Pandera, puis publie un rapport (JSON + PDF + page web + historique
 Parquet) sur un stockage objet S3-compatible. Réalisé pour démontrer les compétences d'un poste
 **Data Engineer Cyber** : pipeline data reproductible, validation de schéma, observabilité, sécurité
 cloud.
@@ -33,18 +33,18 @@ cloud.
 | Découverte d'endpoint réel vs documentation officielle (ransomware.live) | Investigation API rigoureuse (inspection CSP), ne pas se fier à une doc obsolète | API reverse engineering, due diligence |
 | Garantie éthique au niveau du schéma Pydantic (pas juste du template) | Les champs sensibles (nom de victime, lien de fuite) sont structurellement absents du modèle validé, jamais juste "non affichés" | Privacy by design, data minimization |
 
-## Rapport PDF — WeasyPrint
+## Rapport PDF et version web
 
-Rendu HTML→PDF sans dépendance navigateur (WeasyPrint + Jinja2), charts et carte du monde générés
-en SVG pur côté Python (aucun appel réseau au moment du rendu — un run ne doit jamais dépendre
-d'un service de tuiles tiers pour produire un chart). Sections : Executive Summary (KPI +
-tendances) et **Executive Deep-Dive** (MTTK, EPSS haute-priorité, breaches, ransomware, ThreatFox
-— vue synthèse en un coup d'oeil), CVE critiques (avec score EPSS et scatter CVSS×EPSS), CISA KEV,
-**Ransomware Watch** (groupes actifs, sparkline 6 semaines, secteurs ciblés en bar chart avec
-icône/rang par secteur — jamais de nom de victime ni de lien de fuite), Mean-Time-to-KEV,
-infrastructure C2 active (carte + tableau enrichi multi-sources + techniques MITRE ATT&CK par IP),
-malware families (ThreatFox), URLs malveillantes, breaches de la semaine (HaveIBeenPwned),
-attribution des sources et traçabilité complète du run.
+Un seul gabarit HTML (Jinja2) produit la page web et, via WeasyPrint, le PDF : pas de navigateur,
+aucun appel réseau au moment du rendu. Six pages, dans l'ordre d'utilité :
+
+1. l'essentiel de la semaine et les dates limites de correction ;
+2. les failles déjà exploitées (CISA KEV), triées par échéance, avec la probabilité d'attaque (EPSS) ;
+3. les nouvelles failles critiques (NVD) ;
+4. les rançongiciels : vraie carte du monde des victimes par pays, secteurs, 12 semaines
+   d'historique — jamais de nom de victime ni de lien de fuite ;
+5. les groupes de rançongiciels, les fuites de données et les liens d'hameçonnage ;
+6. les serveurs qui pilotent des virus, les sources lues et celles qui manquaient ce jour-là.
 
 ## Architecture
 
@@ -55,7 +55,7 @@ flowchart LR
         B --> C[transform/]
         C --> D[load/]
     end
-    D -->|Parquet + JSON + PDF| S3[(Oracle Object Storage
+    D -->|Parquet + JSON + PDF + HTML| S3[(Oracle Object Storage
     S3-compatible)]
     S3 -.->|lecture + presigned URL| BACKEND[beesint-backend
     hors de ce repo]
@@ -72,20 +72,11 @@ Traits pointillés = composants externes à ce repo, gérés par les repos `bees
 
 ## Aperçu du rapport
 
-![Rapport hebdomadaire — Executive Summary & Deep-Dive](docs/screenshots/report-kpis-overview.png)
-*Rapport hebdomadaire — Executive Summary (KPI + tendances ▲/▼) et Executive Deep-Dive (MTTK,
-EPSS haute-priorité, breaches, ransomware, ThreatFox), source status*
+Exemple complet : [PDF](docs/nuit-2026-12-29/exemple-rapport.pdf), semaine du 22 au 29 décembre 2026.
 
-![Rapport — infrastructure C2 active](docs/screenshots/report-c2-infrastructure.png)
-*Rapport — infrastructure C2 active (carte + tableau enrichi Spamhaus/GreyNoise/Shodan)*
+![Première page : l'essentiel de la semaine](docs/screenshots/report-page-1.png)
 
-![Rapport — breaches de la semaine](docs/screenshots/report-breaches-this-week.png)
-*Rapport — breaches this week (spotlight HaveIBeenPwned), CWE breakdown et traçabilité du run*
-
-![Rapport — Ransomware Watch](docs/screenshots/report-ransomware-watch.png)
-*Rapport — Ransomware Watch (groupes actifs, sparkline 6 semaines par groupe, secteurs ciblés en
-bar chart horizontal avec icône/rang par secteur — source ransomware.live, jamais de nom de
-victime ni de lien de fuite)*
+![Rançongiciels : carte des victimes par pays](docs/screenshots/report-ransomware.png)
 
 ## Quickstart
 
