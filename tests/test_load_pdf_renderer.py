@@ -114,10 +114,16 @@ def test_heavy_week_still_fits_seven_pages(tmp_path):
         kev_row(f"CVE-2026-{100000 + i}", date(2026, 12, day), product, text=text)
         for i, (day, product) in enumerate([(d, p) for d in (23, 31) for p in _LONG_PRODUCTS] + [(31, "Acme Mail")] * 3)
     ]
-    epss = {row["cve_id"]: {"epss_score": 0.8 - i * 0.04, "epss_percentile": 0.9} for i, row in enumerate(kev)}
+    epss = {
+        row["cve_id"]: {"epss_score": 0.8 - (i * 5 % 13) * 0.04, "epss_percentile": 0.9} for i, row in enumerate(kev)
+    }
     context = sample_context(kev=kev, epss_by_id=epss)
     printed = [r for g in context["patch"]["groups"] for r in g["rows"] if r["print"]]
     assert 4 <= len(printed) < len(kev)
+    # Ce qui part sur le web est bien moins probable que tout ce qui est imprimé, quel que soit le groupe.
+    hidden = [r for g in context["patch"]["groups"] for r in g["rows"] if not r["print"]]
+    assert min(r["epss"] for r in printed) >= max(r["epss"] for r in hidden)
+    assert all(any(r["print"] for r in g["rows"]) for g in context["patch"]["groups"])
     page = tmp_path / "report.html"
     page.write_text(render_html(context), encoding="utf-8")
     assert _pdf_pages(page) <= 7

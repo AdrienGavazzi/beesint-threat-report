@@ -617,7 +617,7 @@ def _patch_section(items: list[dict], previous_kev_count: int | None, weekly: li
         else f"CISA does not know of any ransomware group using {'this flaw' if n == 1 else 'these flaws'}."
     )
     order = sorted(items, key=lambda i: -(i["epss"] or 0))
-    groups, shown, printed, lines = [], 0, 0, 0
+    groups, shown = [], 0
     for name, test in (
         ("Overdue", lambda d: d < 0),
         ("Due within 7 days", lambda d: 0 <= d <= 7),
@@ -634,13 +634,10 @@ def _patch_section(items: list[dict], previous_kev_count: int | None, weekly: li
                     "action": _plain_action(item.get("action") or ""),
                     "what_print": _truncate_at_word(item["what"], _PATCH_PRINT_TEXT_LEN),
                 }
-                # Un titre de groupe prend lui aussi de la place, environ deux lignes.
-                lines += _print_lines(row) + (0 if cut else 2)
-                row["print"] = lines <= _PATCH_PRINT_LINES
-                printed += row["print"]
                 cut.append(row)
             shown += 1
-        groups.append({"name": name, "count": len(rows), "rows": cut, "print": any(r["print"] for r in cut)})
+        groups.append({"name": name, "count": len(rows), "rows": cut})
+    printed = _choose_printed(groups)
     return {
         "title": title,
         "lead": " ".join(sentences),
@@ -652,6 +649,26 @@ def _patch_section(items: list[dict], previous_kev_count: int | None, weekly: li
         "print_hidden": min(n, _KEV_TABLE_MAX) - printed,
         "note": note,
     }
+
+
+def _choose_printed(groups: list[dict]) -> int:
+    """Marque les lignes imprimées : les plus probables d'abord, tous groupes confondus.
+
+    Remplir groupe par groupe laisserait les retards prendre toute la place, et les lignes
+    renvoyées au web ne seraient plus « les moins probables ».
+    """
+    candidates = [(row, group) for group in groups for row in group["rows"]]
+    for row, group in candidates:
+        row["print"] = group["print"] = False
+    printed, lines = 0, 0
+    for row, group in sorted(candidates, key=lambda c: -(c[0]["epss"] or 0)):
+        # Un titre de groupe prend lui aussi de la place, environ deux lignes.
+        lines += _print_lines(row) + (0 if group["print"] else 2)
+        if lines > _PATCH_PRINT_LINES:
+            break
+        row["print"] = group["print"] = True
+        printed += 1
+    return printed
 
 
 def _print_lines(row: dict) -> int:
