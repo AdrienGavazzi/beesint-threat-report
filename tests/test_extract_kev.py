@@ -5,7 +5,7 @@ import pytest
 import respx
 from conftest import load_fixture
 
-from beesint_threat_report.extract.kev import fetch_kev_feed, filter_new_entries
+from beesint_threat_report.extract.kev import fetch_kev_feed, filter_new_entries, weekly_added
 from beesint_threat_report.validate.schemas import KevEntry, validate_batch
 
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -51,3 +51,10 @@ def test_filter_new_entries_multiple_date_bounds():
     narrow_end = datetime(2026, 6, 6, 23, 59, 59, tzinfo=UTC)
     narrow_entries = filter_new_entries(entries, narrow_start, narrow_end)
     assert {e.cve_id for e in narrow_entries} == {"CVE-2026-20003"}
+
+
+def test_weekly_added_buckets_by_seven_days_oldest_first():
+    end = datetime(2026, 12, 29, tzinfo=UTC)
+    entries = [KevEntry.model_construct(date_added=datetime(2026, 12, day, tzinfo=UTC)) for day in (29, 23, 22, 15, 1)]
+
+    assert weekly_added(entries, end, 3) == [1, 1, 2]

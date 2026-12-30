@@ -36,15 +36,16 @@ cloud.
 ## Rapport PDF et version web
 
 Un seul gabarit HTML (Jinja2) produit la page web et, via WeasyPrint, le PDF : pas de navigateur,
-aucun appel réseau au moment du rendu. Six pages, dans l'ordre d'utilité :
+aucun appel réseau au moment du rendu. Sept pages au plus, dans l'ordre d'utilité :
 
-1. l'essentiel de la semaine et les dates limites de correction ;
-2. les failles déjà exploitées (CISA KEV), triées par échéance, avec la probabilité d'attaque (EPSS) ;
-3. les nouvelles failles critiques (NVD) ;
-4. les rançongiciels : vraie carte du monde des victimes par pays, secteurs, 12 semaines
-   d'historique — jamais de nom de victime ni de lien de fuite ;
-5. les groupes de rançongiciels, les fuites de données et les liens d'hameçonnage ;
-6. les serveurs qui pilotent des virus, les sources lues et celles qui manquaient ce jour-là.
+1. l'essentiel : la frise des dates limites et quatre chiffres ;
+2. quoi corriger : failles exploitées (CISA KEV) par urgence, nuage échéance × probabilité
+   d'attaque (EPSS), 12 semaines d'ajouts ;
+3. les nouvelles failles (NVD) : entonnoir, effets possibles, critiques les plus à risque ;
+4. et 5. les rançongiciels : 12 semaines, un graphique par gros groupe, concentration,
+   secteurs, carte des victimes par pays — jamais de nom de victime ni de lien de fuite ;
+6. les fuites de données et les liens d'hameçonnage ;
+7. les serveurs qui pilotent des virus, les sources lues et celles qui manquaient ce jour-là.
 
 ## Architecture
 

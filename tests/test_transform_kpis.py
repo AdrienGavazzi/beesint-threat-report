@@ -152,3 +152,19 @@ def test_compute_kpis_ransomware_trend_vs_previous():
     assert kpis.ransomware_victim_count == 163
     assert kpis.ransomware_active_groups_trend_pct == 60.0
     assert kpis.ransomware_victim_count_trend_pct == 63.0
+
+
+def test_compute_kpis_counts_only_urls_added_in_the_period():
+    start = datetime(2026, 12, 22, tzinfo=UTC)
+    url_df = pl.DataFrame(
+        {
+            "url": ["http://old", "http://new"],
+            "url_status": ["online", "online"],
+            "date_added": [start - timedelta(days=30), start + timedelta(days=1)],
+        }
+    )
+    empty = pl.DataFrame()
+
+    kpis = compute_kpis(empty, empty, empty, url_df, mean_time_to_kev=None, previous_kpis=None, period_start=start)
+
+    assert kpis.malicious_url_count == 1

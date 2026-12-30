@@ -4,14 +4,19 @@ import polars as pl
 import pytest
 from report_sample import CVE, NOW, kev_row, post, sample_context
 
+from beesint_threat_report.load.cwe_effects import effect_of
+from beesint_threat_report.load.malware_uses import use_of
 from beesint_threat_report.load.pdf_context import (
     _c2_cross_confirmed,
     _format_accounts,
     _format_breach_count,
     _format_chance,
     _free_host,
+    _host_of,
     _join,
+    _plain_action,
     _product_name,
+    _trend_of,
     _what_attacker_can_do,
     build_breach_items,
     build_c2_items,
@@ -236,7 +241,11 @@ def test_cover_counts_late_and_coming_deadlines():
     context = sample_context()
     # 1 échéance passée (23/12), 1 le jeudi 31/12, 1 le vendredi 01/01, rapport du mardi 29/12.
     assert context["cover"]["title"] == "One patch deadline has already passed. Two more fall by Friday."
-    assert [i["state"] for i in context["patch"]["rows"]] == ["6 days late", "2 days left", "3 days left"]
+    assert [r["state"] for g in context["patch"]["groups"] for r in g["rows"]] == [
+        "6 days late",
+        "2 days left",
+        "3 days left",
+    ]
     assert [bool(r["late"]) for r in context["cover"]["timeline"]["rows"]] == [True, False, False]
     assert context["period"] == "22 to 29 December 2026"
 
@@ -263,7 +272,7 @@ def test_patch_section_names_the_most_likely_target():
     patch = sample_context(previous_kev_count=9)["patch"]
     assert patch["title"] == "Patch Acme Mail first"
     assert "CVE-2026-0001 has an 82% chance" in patch["lead"]
-    assert "None of the other two is above 5%." in patch["lead"]
+    assert "The next highest is Beta VPN, at 5%." in patch["lead"]
     assert "CISA listed 9 flaws the week before." in patch["lead"]
     assert "ransomware groups use the flaws in Beta VPN." in patch["note"]
 
@@ -275,22 +284,25 @@ def test_new_flaws_lead_uses_full_counts_and_skips_exploited_ones():
     new = sample_context()["new_flaws"]
     assert new["lead"].startswith("261 critical and 1,037 high-severity vulnerabilities were published this week.")
     assert "One of them scores 10 out of 10." in new["lead"]
-    assert [r["cve_id"] for r in new["rows"]] == [CVE]
+    # CVE-2026-0001 est déjà exploitée : elle n'est pas dans le tableau.
+    assert [r["cve_id"] for r in new["rows"]] == [CVE, "CVE-2026-9002"]
 
 
 def test_ransomware_section_counts_and_hides_unknown_sectors():
     section = sample_context()["ransomware"]
-    assert section["title"] == "Ransomware groups claimed 4 victims, 2 of them in the United States"
+    assert section["title"] == "Ransomware groups claimed 4 victims in 7 days"
     assert section["map_note"].startswith("3 victims in 2 countries. The other one was published without a country.")
     assert [s["label"] for s in section["sectors"]] == ["Healthcare"]
-    assert "That is 100% more than the week before." in section["lead"]
-    assert section["groups"][0] == {"name": "Alpha", "count": 3, "before": 2, "countries": "United States 2, France 1"}
+    assert "That is 100% more than the 7 days before." in section["lead"]
+    alpha = next(g for chart in section["charts"] for g in chart["groups"] if g["name"] == "Alpha")
+    assert (alpha["count"], alpha["before"], alpha["countries"]) == (3, 2, "United States 2, France 1")
 
 
 def test_ransomware_no_week_comparison_on_a_long_window():
     section = sample_context(period_start=datetime(2026, 12, 1, 23, tzinfo=UTC))["ransomware"]
-    assert "the week before" not in section["lead"]
-    assert section["show_before"] is False
+    # Toujours sept jours face aux sept précédents, quelle que soit la période du rapport.
+    assert section["title"].endswith("in 7 days")
+    assert section["lead"].startswith("Seven days up to 29 December.")
 
 
 @pytest.mark.parametrize(
@@ -309,11 +321,11 @@ def test_links_section_counts_free_hosts():
     assert "not available" in sample_context(status={"openphish": "failed"})["links"]["lead"]
 
 
-def test_servers_section_defangs_addresses_and_drops_the_network_number():
-    row = sample_context()["servers"]["rows"][0]
-    assert row["address"] == "203[.]0[.]113[.]10"
-    assert row["host"] == "Example Net, United States"
-    assert row["state"] == "Online"
+def test_servers_section_shows_uses_and_no_address():
+    servers = sample_context()["servers"]
+    assert servers["lead"].startswith("1 server is listed as controlling infected machines.")
+    assert servers["uses"][0]["families"] == "QakBot"
+    assert "203" not in str(servers)
 
 
 def test_sources_section_lists_what_is_missing():
@@ -334,3 +346,45 @@ def test_posts_keep_no_victim_identity():
         "discovered",
         "published",
     }
+
+
+@pytest.mark.parametrize(
+    ("weekly", "trend"),
+    [([0, 0, 0, 0, 3], "new"), ([2, 2, 2, 2, 4], "rising"), ([2, 2, 2, 2, 3], "other"), ([9, 0, 0, 0, 0], "other")],
+)
+def test_trend_of_a_ransomware_group(weekly, trend):
+    assert _trend_of(weekly) == trend
+
+
+def test_plain_action_rewrites_cisa_boilerplate_and_keeps_specific_advice():
+    boilerplate = "Apply mitigations per vendor instructions, follow applicable BOD 22-01 guidance."
+    assert _plain_action(boilerplate) == "Apply the vendor's fix, or stop using it."
+    assert _plain_action("Apply updates per vendor instructions.") == "Install the vendor's update."
+    assert _plain_action("Disable the web console.") == "Disable the web console."
+    assert _plain_action("") == "Install the vendor's update."
+
+
+@pytest.mark.parametrize(
+    ("url", "host"),
+    [
+        ("http://203.0.113.10/x", "bare IP address"),
+        ("https://login.example.co.uk/a", "example.co.uk"),
+        ("https://a.b.example.com/", "example.com"),
+        ("https://fake.netlify.app/", "netlify.app"),
+        ("not a url", "unreadable address"),
+    ],
+)
+def test_host_of_groups_links(url, host):
+    assert _host_of(url) == host
+
+
+def test_cwe_effect_takes_the_first_known_weakness():
+    assert effect_of(["CWE-99999", "CWE-78"]) == "Run their own commands"
+    assert effect_of(["CWE-99999"]) == "Other"
+    assert effect_of(["NVD-CWE-noinfo"]) is None
+    assert effect_of(None) is None
+
+
+def test_malware_use_ignores_spelling():
+    assert use_of("Cobalt Strike") == "Remote control of a machine"
+    assert use_of("win.unheard_of") == "Other or not classified"

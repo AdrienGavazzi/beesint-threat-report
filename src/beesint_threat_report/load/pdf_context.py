@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import polars as pl
 
 from beesint_threat_report.extract.ransomware_live import normalize_group_name
-from beesint_threat_report.load.countries import country_name
+from beesint_threat_report.load import cwe_effects, malware_uses
 from beesint_threat_report.load.world_map import CLASSES, build_world_map_svg, map_country_name
 from beesint_threat_report.transform.breaches import severity_bucket
 from beesint_threat_report.transform.kpis import ReportKpis
@@ -221,8 +221,14 @@ _KEV_TABLE_MAX = 40
 _NEW_FLAWS_MAX = 8
 _VENDORS_MIN_COVERAGE = 0.5
 _ATTACK_CHANCE_HIGHLIGHT = 0.5
-_TOP_N_GROUPS = 10
-_TOP_N_SECTORS = 8
+_TOP_N_GROUPS = 6
+_TOP_N_SECTORS = 6
+_TOP_N_HOSTS = 6
+_TOP_N_MAP_COUNTRIES = 8
+_GROUP_WEEKS = 8
+_PATCH_PRINT_ROWS = 9
+_ATTACK_CHANCE_FUNNEL = 0.05
+_ACTION_LEN = 90
 _HISTORY_WEEKS = 12
 _FREE_HOSTING_HIGHLIGHT_PCT = 25
 _FLAW_TEXT_LEN = 170
@@ -427,6 +433,7 @@ def _kev_items(kev_df: pl.DataFrame, epss_by_id: dict[str, dict] | None, today: 
                 "epss": score,
                 "chance": _format_chance(score),
                 "ransomware": row.get("known_ransomware_campaign_use") == "Known",
+                "action": _strip_html(row.get("required_action") or ""),
                 "strong": False,
             }
         )
@@ -438,6 +445,37 @@ def _deadline_label(days_left: int) -> str:
         return "due today"
     count = abs(days_left)
     return f"{count} {_plural(count, 'day')} {'left' if days_left > 0 else 'late'}"
+
+
+def _risk(epss: float | None) -> float:
+    """Largeur (en %) d'une barre de chance d'attaque."""
+    return round((epss or 0) * 100, 1)
+
+
+def _columns(values: list[int], infos: list[str], height: int, top: int | None = None) -> list[dict]:
+    """Colonnes HTML : une hauteur en pixels par valeur, la dernière est la semaine du rapport."""
+    top = top or max(values, default=0) or 1
+    return [
+        {"value": f"{v:,}", "h": max(round(v / top * height), 1) if v else 0, "now": i == len(values) - 1, "info": info}
+        for i, (v, info) in enumerate(zip(values, infos, strict=True))
+    ]
+
+
+def _week_columns(weekly: list[int], end: date, height: int, word: str) -> list[dict]:
+    infos = [
+        f"7 days to {_short_day(end - timedelta(weeks=len(weekly) - 1 - i))}: {v:,} {_plural(v, word)}"
+        for i, v in enumerate(weekly)
+    ]
+    return _columns(weekly, infos, height)
+
+
+def _cover_items(kev: list[dict]) -> list[dict]:
+    """Les échéances les plus proches, sans jamais écarter une faille très probablement attaquée."""
+    likely = [i for i in kev if (i["epss"] or 0) > _ATTACK_CHANCE_HIGHLIGHT]
+    likely = sorted(likely, key=lambda i: -i["epss"])[:_COVER_MAX_FLAWS]
+    ids = {i["cve_id"] for i in likely}
+    others = [i for i in kev if i["cve_id"] not in ids][: _COVER_MAX_FLAWS - len(likely)]
+    return sorted(likely + others, key=lambda i: i["due"])
 
 
 def _timeline(items: list[dict], today: date) -> dict | None:
@@ -473,6 +511,10 @@ def _timeline(items: list[dict], today: date) -> dict | None:
                 "late": f"left:{due:.1f}%;width:{now - due:.1f}%" if item["days_left"] < 0 else None,
                 "label": item["state"],
                 "label_style": label_style,
+                # Point à l'échéance : sa taille suit la chance d'attaque.
+                "dot": round(6 + 16 * (item["epss"] or 0)),
+                "dot_left": f"{due:.1f}",
+                "chance": item["chance"],
                 "aria": f"added {_long_day(item['added'])}, due {_long_day(item['due'])}, {item['state']}",
             }
         )
@@ -534,7 +576,7 @@ def _cover_text(items: list[dict], available: bool, today: date, span: str) -> t
     )
 
 
-def _patch_section(items: list[dict], previous_kev_count: int | None) -> dict:
+def _patch_section(items: list[dict], previous_kev_count: int | None, weekly: list[int], today: date) -> dict:
     n = len(items)
     scored = sorted((i for i in items if i["epss"] is not None), key=lambda i: -i["epss"])
     sentences = []
@@ -547,11 +589,9 @@ def _patch_section(items: list[dict], previous_kev_count: int | None) -> dict:
             "in the next 30 days."
         )
         if len(scored) > 1:
-            others, highest = len(scored) - 1, scored[1]["epss"] * 100
+            second = scored[1]
             sentences.append(
-                f"The other one is {'' if scored[1]['epss'] < 0.01 else 'at '}{scored[1]['chance']}."
-                if others == 1
-                else f"None of the other {number_word(others)}{' with a score' if len(scored) < n else ''} is above {math.ceil(highest)}%."
+                f"The next highest is {second['product']}, {'' if second['epss'] < 0.01 else 'at '}{second['chance']}."
             )
     else:
         title = f"{_cap(number_word(n))} exploited {_plural(n, 'flaw')} to patch first"
@@ -571,12 +611,117 @@ def _patch_section(items: list[dict], previous_kev_count: int | None) -> dict:
         if ransomware
         else f"CISA does not know of any ransomware group using {'this flaw' if n == 1 else 'these flaws'}."
     )
+    order = sorted(items, key=lambda i: -(i["epss"] or 0))
+    groups, shown = [], 0
+    for name, test in (
+        ("Overdue", lambda d: d < 0),
+        ("Due within 7 days", lambda d: 0 <= d <= 7),
+        ("Later", lambda d: d > 7),
+    ):
+        rows = [i for i in order if test(i["days_left"])]
+        if not rows:
+            continue
+        cut = []
+        for item in rows:
+            if shown < _KEV_TABLE_MAX:
+                cut.append(
+                    item
+                    | {
+                        "risk": _risk(item["epss"]),
+                        "action": _plain_action(item.get("action") or ""),
+                        "print": shown < _PATCH_PRINT_ROWS,
+                    }
+                )
+            shown += 1
+        groups.append({"name": name, "count": len(rows), "rows": cut, "print": any(r["print"] for r in cut)})
     return {
         "title": title,
         "lead": " ".join(sentences),
-        "rows": items[:_KEV_TABLE_MAX],
+        "groups": groups,
+        "scatter": _scatter(items, today),
+        "weeks": _week_columns(weekly, today, 84, "flaw") if weekly and max(weekly) else [],
+        "weeks_title": _weeks_title(weekly, "flaws added to the exploited list"),
         "hidden": max(0, n - _KEV_TABLE_MAX),
+        "print_hidden": max(0, min(n, _KEV_TABLE_MAX) - _PATCH_PRINT_ROWS),
         "note": note,
+    }
+
+
+def _plain_action(text: str) -> str:
+    """Les deux consignes types de CISA en mots simples ; une consigne propre à la faille est gardée."""
+    if text.startswith("Apply mitigations per vendor instructions"):
+        return "Apply the vendor's fix, or stop using it."
+    if text.startswith("Apply updates per vendor instructions"):
+        return "Install the vendor's update."
+    return _truncate_at_word(text, _ACTION_LEN) or "Install the vendor's update."
+
+
+def _weeks_title(weekly: list[int], what: str) -> str:
+    """Le titre du graphique donne la réponse : la dernière semaine face aux onze autres."""
+    if not weekly or not max(weekly):
+        return ""
+    last, usual = weekly[-1], sorted(weekly[:-1])
+    median = usual[len(usual) // 2] if usual else 0
+    if last == max(weekly):
+        verdict = "the most"
+    elif last > median:
+        verdict = "more than usual"
+    elif last < median:
+        verdict = "fewer than usual"
+    else:
+        verdict = "a usual number"
+    return f"{last:,} {what} in the last 7 days: {verdict} for {len(weekly)} weeks"
+
+
+def _scatter(items: list[dict], today: date) -> dict | None:
+    """Échéance en largeur, chance d'attaque en hauteur ; seuls les extrêmes sont nommés."""
+    scored = [i for i in items if i["epss"] is not None]
+    if len(scored) < 4:
+        return None
+    start = min(min(i["due"] for i in scored), today)
+    end = max(max(i["due"] for i in scored), today)
+    span = max((end - start).days, 1)
+    top = min(math.ceil(max(i["epss"] for i in scored) * 10) / 10 or 0.1, 1.0)
+
+    def left(d: date) -> float:
+        return round(4 + (d - start).days / span * 92, 1)
+
+    def covers_a_dot(item: dict) -> bool:
+        """Le nom s'écrit au-dessus de son point, vers l'intérieur : il ne doit cacher aucun point."""
+        x, height = left(item["due"]), item["epss"] / top
+        width = len(item["product"]) * 2  # en % de la largeur du nuage
+        low, high = (x - width, x) if x > 60 else (x, x + width)
+        return any(low <= left(o["due"]) <= high and 0.03 < o["epss"] / top - height <= 0.16 for o in scored)
+
+    named: list[dict] = []
+    for item in [
+        *sorted(scored, key=lambda i: -i["epss"])[:2],
+        min(scored, key=lambda i: i["due"]),
+        max(scored, key=lambda i: i["due"]),
+    ]:
+        height = item["epss"] / top
+        # Deux noms au même endroit seraient illisibles.
+        if not covers_a_dot(item) and all(
+            abs(left(item["due"]) - left(o["due"])) > 22 or abs(height - o["epss"] / top) > 0.14 for o in named
+        ):
+            named.append(item)
+    names = {i["cve_id"] for i in named}
+    return {
+        "points": [
+            {
+                "left": left(i["due"]),
+                "bottom": round(5 + i["epss"] / top * 81, 1),
+                "name": i["product"] if i["cve_id"] in names else "",
+                "flip": left(i["due"]) > 60,
+                "late": i["days_left"] < 0,
+                "info": f"{i['product']}: {i['chance']} chance of attack, due {_long_day(i['due'])}",
+            }
+            for i in scored
+        ],
+        "today": left(today),
+        "top": f"{top * 100:.0f}%",
+        "from": _short_day(start),
+        "to": _short_day(end),
     }
 
 
@@ -587,7 +732,9 @@ def _article(chance: str) -> str:
 # --- Nouvelles vulnérabilités (NVD) --------------------------------------------------------------
 
 
-def _new_flaws_section(cve_df: pl.DataFrame, critical_items: list[dict], kpis: ReportKpis, span: str) -> dict:
+def _new_flaws_section(
+    cve_df: pl.DataFrame, kev_ids: set[str], epss_by_id: dict[str, dict], kpis: ReportKpis, span: str
+) -> dict:
     critical, high = kpis.cve_critical_count, kpis.cve_high_count
     tens = cve_df.filter(pl.col("cvss_v3_score") >= 10).height if cve_df.height else 0
     lead = (
@@ -598,33 +745,79 @@ def _new_flaws_section(cve_df: pl.DataFrame, critical_items: list[dict], kpis: R
         lead += f" {_cap(number_word(tens))} of them {_plural(tens, 'scores', 'score')} 10 out of 10."
     if (trend := kpis.cve_critical_trend_pct) is not None and abs(trend) >= 1:
         lead += f" Critical ones are {'up' if trend > 0 else 'down'} {abs(trend):.0f}% on the previous report."
+
+    def chance(cve_id: str) -> float | None:
+        return (epss_by_id.get(cve_id) or {}).get("epss_score")
+
+    # Sur toutes les critiques de la période, jamais sur le top 10 (que les KEV remplissent).
+    criticals = (
+        cve_df.filter(pl.col("cvss_v3_severity") == "CRITICAL").to_dicts()
+        if "cvss_v3_severity" in cve_df.columns
+        else []
+    )
+    likely = [r for r in criticals if (chance(r["cve_id"]) or 0) > _ATTACK_CHANCE_FUNNEL]
+    exploited = sum(1 for r in likely if r["cve_id"] in kev_ids)
+    funnel = _bars(
+        [
+            ("Flaws published", cve_df.height),
+            ("Rated critical", len(criticals)),
+            (f"Critical, with over {_ATTACK_CHANCE_FUNNEL:.0%} chance of attack", len(likely)),
+            ("of which already exploited", exploited),
+        ]
+    )
+    effects = Counter(cwe_effects.effect_of(r.get("cwe_ids")) for r in criticals)
+    unknown = effects.pop(None, 0)
+    # « Other » toujours en dernier.
+    ordered = sorted(effects.items(), key=lambda kv: (kv[0] == cwe_effects.OTHER, -kv[1], kv[0]))
+    ranked = sorted(
+        (r for r in criticals if r["cve_id"] not in kev_ids),
+        key=lambda r: (-(chance(r["cve_id"]) or 0), -(r.get("cvss_v3_score") or 0), r["cve_id"]),
+    )[:_NEW_FLAWS_MAX]
     vendors = Counter()
     if cve_df.height and "vendor" in cve_df.columns:
         vendors.update(v.replace("_", " ") for v in cve_df["vendor"].drop_nulls().to_list() if v)
     covered = sum(vendors.values()) >= _VENDORS_MIN_COVERAGE * max(cve_df.height, 1)
     return {
         "lead": lead,
+        "funnel": funnel if criticals else [],
+        "funnel_title": f"Of {cve_df.height:,} flaws, {len(likely):,} are both critical and likely to be attacked",
+        "effects": _bars(ordered) if len(ordered) >= 3 else [],
+        "effects_title": f"Most often, a critical flaw lets attackers: {ordered[0][0].lower()}"
+        if ordered and ordered[0][0] != cwe_effects.OTHER
+        else "What the critical flaws let attackers do",
+        "effects_note": f"One effect per flaw. {unknown:,} critical {_plural(unknown, 'flaw has', 'flaws have')} no "
+        "published weakness type and are not drawn."
+        if unknown
+        else "One effect per flaw.",
         "rows": [
             {
-                "cve_id": item["cve_id"],
-                "what": _truncate_at_word(_strip_html(item.get("description") or ""), _NEW_FLAW_TEXT_LEN),
-                "score": f"{item['cvss_score']:g}" if item.get("cvss_score") is not None else "none",
-                "scored_by": "NIST" if item.get("cvss_source") == "NVD" else (item.get("cvss_source") or "vendor"),
-                "chance": _format_chance(item.get("epss_score")),
+                "cve_id": r["cve_id"],
+                "what": _truncate_at_word(_strip_html(r.get("description") or ""), _NEW_FLAW_TEXT_LEN),
+                "score": f"{r['cvss_v3_score']:g}" if r.get("cvss_v3_score") is not None else "none",
+                "chance": _format_chance(chance(r["cve_id"])),
+                "risk": _risk(chance(r["cve_id"])),
             }
-            # Les failles déjà exploitées sont dans le tableau des échéances, inutile de les répéter.
-            for item in [i for i in critical_items if not i.get("is_kev")][:_NEW_FLAWS_MAX]
+            for r in ranked
         ],
-        # La marque manque souvent sur une faille récente : tableau montré seulement s'il est fiable.
-        "vendors": _bars(vendors.most_common(8)) if covered and len(vendors) >= 3 else [],
+        # La marque manque souvent sur une faille récente : montré seulement si c'est fiable.
+        "vendors": _bars(vendors.most_common(6)) if covered and len(vendors) >= 3 else [],
     }
 
 
 # --- Ransomware ----------------------------------------------------------------------------------
 
 
-def _group_rows(posts_week: list, history: list, period_end: datetime, limit: int) -> list[dict]:
-    week_ago, two_weeks_ago = period_end - timedelta(days=7), period_end - timedelta(days=14)
+def _trend_of(weekly: list[int]) -> str:
+    """Nouveau = rien avant ; en hausse = plus de 1,5 fois la moyenne des 4 semaines précédentes."""
+    *before, last = weekly
+    if not any(before):
+        return "new"
+    previous = before[-4:]
+    return "rising" if last > 1.5 * sum(previous) / len(previous) else "other"
+
+
+def _group_charts(posts_week: list, history: list, period_end: datetime) -> list[dict]:
+    """Un petit graphique par gros groupe, tous à la même échelle, rangés par tendance."""
     counts: Counter = Counter()
     names: dict[str, str] = {}
     countries: dict[str, Counter] = {}
@@ -634,80 +827,85 @@ def _group_rows(posts_week: list, history: list, period_end: datetime, limit: in
         names.setdefault(key, post.group_name)
         if post.country:
             countries.setdefault(key, Counter())[post.country.upper()] += 1
-    before = Counter(normalize_group_name(p.group_name) for p in history if two_weeks_ago <= p.discovered < week_ago)
-    rows = []
-    for key, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]:
-        top = sorted(countries.get(key, Counter()).items(), key=lambda kv: (-kv[1], kv[0]))[:2]
-        rows.append(
+    top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:_TOP_N_GROUPS]
+    weekly = {}
+    for key, count in top:
+        series = build_weekly_victims(
+            [p for p in history if normalize_group_name(p.group_name) == key], period_end, _GROUP_WEEKS
+        )
+        series[-1] = count
+        weekly[key] = series
+    scale = max((max(s) for s in weekly.values()), default=1)
+    rows = {"new": [], "rising": [], "other": []}
+    for key, count in top:
+        best = sorted(countries.get(key, Counter()).items(), key=lambda kv: (-kv[1], kv[0]))[:2]
+        series = weekly[key]
+        rows[_trend_of(series)].append(
             {
                 "name": names[key],
                 "count": count,
-                "before": before[key],
-                "countries": ", ".join(f"{map_country_name(iso)} {n}" for iso, n in top) or "not published",
+                "before": series[-2],
+                "countries": ", ".join(f"{map_country_name(iso)} {n}" for iso, n in best) or "not published",
+                "columns": _columns(
+                    series,
+                    [f"{names[key]}, week {i + 1} of {len(series)}: {v:,}" for i, v in enumerate(series)],
+                    44,
+                    scale,
+                ),
             }
         )
-    return rows
+    labels = (("new", "New"), ("rising", "Rising"), ("other", "Falling or up and down"))
+    return [{"key": key, "label": label, "groups": rows[key]} for key, label in labels if rows[key]]
 
 
-def _week_bars(weekly: list[int]) -> list[dict]:
-    """Géométrie des barres (viewBox 512 x 210, base à y=180)."""
-    top = max(weekly, default=0)
-    if not top:
-        return []
-    last = len(weekly) - 1
-    bars = []
-    for i, value in enumerate(weekly):
-        x, height = i * 43, round(value / top * 155, 1)
-        radius = min(4, height)
-        bars.append(
-            {
-                "path": f"M{x} 180V{180 - height + radius:g}q0-{radius:g} {radius:g}-{radius:g}h{36 - 2 * radius:g}"
-                f"q{radius:g} 0 {radius:g} {radius:g}V180z",
-                "color": "#000" if i == last else "#A9AFB6",
-                "info": f"Week {i + 1} of {len(weekly)}: {value:,} {_plural(value, 'victim')}",
-                "x": x + 18,
-                "y": round(180 - height - 7, 1),
-                "value": f"{value:,}" if i in (0, last) or value == top else None,
-            }
-        )
-    return bars
+def _last_week(posts: list, period_end: datetime) -> list:
+    """Une seule fenêtre pour toute la partie rançongiciels : les 7 jours avant le rapport."""
+    return [p for p in posts if 0 <= (period_end - p.discovered).days < 7]
 
 
-def _ransomware_section(posts_week: list, history: list, period_end: datetime, long_window: bool) -> dict:
+def _ransomware_section(posts: list, history: list, period_end: datetime) -> dict | None:
+    posts_week = _last_week(posts, period_end)
+    if not posts_week:
+        return None
     total = len(posts_week)
     counts = build_country_counts(posts_week)
     located = sum(counts.values())
-    title = f"Ransomware groups claimed {total:,} {_plural(total, 'victim')}"
+    title = f"Ransomware groups claimed {total:,} {_plural(total, 'victim')} in 7 days"
+    weekly = build_weekly_victims(history, period_end, _HISTORY_WEEKS) if history else []
+    if weekly:
+        weekly[-1] = total
+    sentences = [f"Seven days up to {_long_day(period_end.date())}."]
+    if len(weekly) >= 2 and weekly[-2]:
+        change = round((total - weekly[-2]) / weekly[-2] * 100)
+        sentences.append(
+            "That is as many as the 7 days before."
+            if change == 0
+            else f"That is {abs(change)}% {'more' if change > 0 else 'fewer'} than the 7 days before."
+        )
+        if total == max(weekly):
+            sentences.append(f"It is the busiest of the last {len(weekly)} weeks.")
+        elif weekly[-2] == max(weekly):
+            sentences.append(f"That earlier week was the busiest of the last {len(weekly)}.")
+
+    n_groups = len({normalize_group_name(p.group_name) for p in posts_week})
+    top5 = sum(n for _, n in Counter(normalize_group_name(p.group_name) for p in posts_week).most_common(5))
+    share = round(top5 / total * 100)
+
+    # « Unknown » et « Other » ne sont pas des secteurs : dites en note, jamais en barre.
+    sectors = [
+        (s["sector"], s["count"])
+        for s in build_sector_breakdown(posts_week, total)
+        if (s["sector"] or "").strip().lower() not in {"", "unknown", "other", "not found"}
+    ]
+    unclassified = total - sum(n for _, n in sectors)
+
+    country_title, people = "Where the victims are", None
     if counts:
         first, first_count = next(iter(counts.items()))
         name = map_country_name(first)
         name = f"the {name}" if name.startswith("United ") or name == "Netherlands" else name
-        title += f", {first_count:,} of them in {name}"
-    weekly = build_weekly_victims(history, period_end, _HISTORY_WEEKS) if history else []
-    sentences = []
-    # La comparaison ne vaut que si le rapport couvre exactement la dernière semaine du graphique.
-    if not long_window and len(weekly) >= 2 and weekly[-1] == total and weekly[-2]:
-        change = round((weekly[-1] - weekly[-2]) / weekly[-2] * 100)
-        sentences.append(
-            "That is as many as the week before."
-            if change == 0
-            else f"That is {abs(change)}% {'more' if change > 0 else 'fewer'} than the week before."
-        )
-        if weekly[-1] == max(weekly):
-            sentences.append(f"It is the busiest of the last {len(weekly)} weeks.")
-        elif weekly[-2] == max(weekly):
-            sentences.append(f"That earlier week was the busiest of the last {len(weekly)}.")
-    sentences.append(
-        "The map counts victims published by the groups themselves. A dark country is not always a riskier one: "
-        "large economies have more companies to attack."
-    )
-    n_groups = len({normalize_group_name(p.group_name) for p in posts_week})
-    groups = _group_rows(posts_week, history, period_end, _TOP_N_GROUPS)
-    top3 = sum(g["count"] for g in groups[:3])
-    # Beaucoup de pays n'ont qu'une victime : une phrase suffit au lieu d'une demi-page de « 1 ».
-    singles = sorted((iso for iso, n in counts.items() if n == 1), key=map_country_name)
-    singles = singles if len(singles) > 4 else []
-    listed = [(iso, n) for iso, n in counts.items() if iso not in singles]
+        people = min(max(round(first_count / located * 10), 1), 10)
+        country_title = f"About {people} in 10 victims with a known country {'is' if people == 1 else 'are'} in {name}"
     map_note = (
         f"{located:,} {_plural(located, 'victim')} in {len(counts)} {_plural(len(counts), 'country', 'countries')}."
     )
@@ -716,34 +914,42 @@ def _ransomware_section(posts_week: list, history: list, period_end: datetime, l
     return {
         "title": title,
         "lead": " ".join(sentences),
-        "map_svg": build_world_map_svg(counts, "World map of ransomware victims by country"),
-        "map_note": f"{map_note} Circles mark very small places.",
-        "legend": [{"css": f"k{i}", "label": label} for i, (_, _, label) in enumerate(CLASSES)],
-        "countries": [{"name": map_country_name(iso), "count": n} for iso, n in listed],
-        "single_countries": _join([map_country_name(iso) for iso in singles]),
-        "n_countries": len(counts),
-        "weeks": _week_bars(weekly),
-        # « Unknown » et « Other » ne sont pas des secteurs.
-        "sectors": _bars(
-            [
-                (s["sector"], s["count"])
-                for s in build_sector_breakdown(posts_week, 12)
-                if (s["sector"] or "").strip().lower() not in {"", "unknown", "other", "not found"}
-            ][:_TOP_N_SECTORS]
-        ),
-        "groups": groups,
-        "groups_title": f"The {number_word(len(groups))} most active groups, out of {n_groups}"
-        if n_groups > len(groups)
-        else "Active groups",
-        "groups_lead": f"The first three account for {top3:,} victims, {top3 / total * 100:.0f}% of the total."
-        if len(groups) > 3
+        "weeks": _week_columns(weekly, period_end.date(), 150, "victim") if weekly else [],
+        "weeks_title": _weeks_title(weekly, "victims"),
+        "charts": _group_charts(posts_week, history, period_end),
+        "charts_title": f"Who claims them: the {number_word(min(n_groups, _TOP_N_GROUPS))} most active groups"
+        if n_groups > 1
+        else "Who claims them",
+        "concentration": {"share": share, "text": f"5 groups = {share}% of claims, out of {n_groups} active groups"}
+        if n_groups > 5
+        else None,
+        "sectors": _bars(sectors[:_TOP_N_SECTORS]),
+        "sectors_title": f"{sectors[0][0]} is the trade hit most" if sectors else "",
+        "sectors_note": f"{unclassified:,} {_plural(unclassified, 'victim')} with no clear trade, not drawn."
+        if unclassified
         else "",
-        # Les deux colonnes ne se comparent que sur une vraie semaine.
-        "show_before": not long_window and bool(history),
+        "map_svg": build_world_map_svg(counts, "World map of ransomware victims by country"),
+        "map_note": f"{map_note} Circles mark very small places. A dark country is not always a riskier one: "
+        "large economies have more companies to attack.",
+        "legend": [{"css": f"k{i}", "label": label} for i, (_, _, label) in enumerate(CLASSES)],
+        "country_title": country_title,
+        "people": people,
+        "top_countries": _bars([(map_country_name(i), n) for i, n in list(counts.items())[:_TOP_N_MAP_COUNTRIES]]),
+        "countries": [{"name": map_country_name(iso), "count": n} for iso, n in counts.items()],
+        "n_countries": len(counts),
     }
 
 
 # --- Fuites, liens malveillants, serveurs --------------------------------------------------------
+
+
+_LEAK_COLUMNS = (
+    ("Email", "email addresses"),
+    ("Password", "passwords"),
+    ("Phone", "phone numbers"),
+    ("Address", "physical addresses"),
+    ("Birth date", "dates of birth"),
+)
 
 
 def _breaches_section(breach_items: list[dict], count: int, accounts: int, span: str) -> dict:
@@ -752,19 +958,27 @@ def _breaches_section(breach_items: list[dict], count: int, accounts: int, span:
     else:
         title = f"{_format_accounts(accounts)} accounts leaked in {number_word(count)} {_plural(count, 'breach', 'breaches')}"
     rows = []
+    biggest = max((i["pwn_count"] for i in breach_items), default=0) or 1
     for item in breach_items:
+        classes = {c.lower() for c in item["data_classes"]}
         breached = _day(item["breach_date"])
         rows.append(
             {
                 "name": item["name"],
                 "accounts": f"{item['pwn_count']:,}",
                 "date": f"{breached:%B} {breached.year}",
-                "leaked": _cap(", ".join(c.lower() if not c.isupper() else c for c in item["data_classes"][:5]))
-                + (f" and {len(item['data_classes']) - 5} more" if len(item["data_classes"]) > 5 else ""),
+                "bar": round(item["pwn_count"] / biggest * 100, 1),
+                "dots": [needle in classes for _, needle in _LEAK_COLUMNS],
+                "others": len(classes - {needle for _, needle in _LEAK_COLUMNS}),
                 "verified": item["is_verified"],
             }
         )
-    return {"title": title, "rows": rows, "hidden": max(0, count - len(rows))}
+    return {
+        "title": title,
+        "columns": [label for label, _ in _LEAK_COLUMNS],
+        "rows": rows,
+        "hidden": max(0, count - len(rows)),
+    }
 
 
 def _free_host(url: str) -> str | None:
@@ -780,77 +994,127 @@ def _free_host(url: str) -> str | None:
     return next((h for h in _FREE_HOSTS if host.endswith("." + h)), None)
 
 
-def _links_section(url_frame: pl.DataFrame, sources_status: dict[str, str], span: str) -> dict:
+def _host_of(url: str) -> str:
+    """Domaine sous lequel ranger un lien : hébergement gratuit, adresse nue ou nom de domaine."""
+    if free := _free_host(url):
+        return free
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return "unreadable address"
+    if not host or re.fullmatch(r"[\d.]+|[0-9a-f:]+", host):
+        return "bare IP address" if host else "unreadable address"
+    parts = host.split(".")
+    keep = 3 if len(parts) > 2 and len(parts[-1]) == 2 and len(parts[-2]) <= 3 else 2
+    return ".".join(parts[-keep:])
+
+
+def _links_section(url_frame: pl.DataFrame, sources_status: dict[str, str], period_start: datetime, span: str) -> dict:
+    """Seulement les liens de la période ; le stock encore en ligne est cité à part."""
     rows = url_frame.to_dicts() if url_frame.height else []
-    phishing = [r["url"] for r in rows if "openphish" in (r.get("sources") or [])]
-    malware = [r["url"] for r in rows if "urlhaus" in (r.get("sources") or ["urlhaus"])]
-    hosts = Counter(h for u in phishing if (h := _free_host(u)))
-    hosted = sum(hosts.values())
-    pct = round(hosted / len(phishing) * 100) if phishing else 0
+    phishing, malware, tags, stock = [], [], Counter(), 0
+    for row in rows:
+        sources = row.get("sources") or ["urlhaus"]
+        if "urlhaus" in sources and row.get("url_status") == "online":
+            stock += 1
+        if "openphish" in sources:
+            phishing.append(row["url"])
+        elif row.get("date_added") and row["date_added"] >= period_start:
+            malware.append(row["url"])
+            tags.update({t.lower() for t in row.get("tags") or []})
+    free = sum(1 for u in phishing if _free_host(u))
+    pct = round(free / len(phishing) * 100) if phishing else 0
     sentences = []
     if sources_status.get("openphish") != "ok":
         sentences.append("Phishing links are not available: their source could not be read.")
     elif not phishing:
         sentences.append(f"No phishing link was seen {span}.")
-    elif hosted:
+    elif free:
         sentences.append(
-            f"At least {hosted:,} of the {len(phishing):,} phishing links in the feed on the day of this report, "
+            f"At least {free:,} of the {len(phishing):,} phishing links in the feed on the day of this report, "
             f"{pct}%, sit on free website hosts. "
             "Blocking a whole host would block honest sites too, so filter by full address."
         )
     else:
         sentences.append(f"{len(phishing):,} phishing links were in the feed on the day of this report.")
     if sources_status.get("urlhaus") == "ok":
-        sentences.append(f"{len(malware):,} links spreading malware were also reported {span}.")
+        sentences.append(f"{len(malware):,} new {_plural(len(malware), 'link')} spreading malware appeared {span}.")
+        if stock:
+            sentences.append(f"URLhaus still lists {stock:,} online, old ones included.")
+    types = [(label, n) for label, n in (("Phishing", len(phishing)), ("Malware", len(malware))) if n]
+    total = sum(n for _, n in types)
+    hosts = Counter(_host_of(u) for u in [*phishing, *malware]).most_common(_TOP_N_HOSTS)
+    top_tags = tags.most_common(_TOP_N_HOSTS)
     return {
         "title": "Phishing hides on free hosting"
         if pct >= _FREE_HOSTING_HIGHLIGHT_PCT
         else "Malicious links and botnet servers",
         "lead": " ".join(sentences),
-        "hosts": _bars(hosts.most_common(7)),
+        "types": [{"label": label, "count": f"{n:,}", "width": round(n / total * 100, 1)} for label, n in types],
+        "types_title": f"{types[0][1] / total:.0%} of the links are phishing" if len(types) == 2 else "",
+        "hosts": _bars(hosts) if len(hosts) >= 3 else [],
+        "hosts_title": f"Where they are hosted: {hosts[0][0]} comes first" if hosts else "",
+        # Des barres de 1 ne disent rien.
+        "tags": _bars(top_tags) if len(top_tags) >= 3 and top_tags[0][1] >= 2 else [],
     }
 
 
-def _hosted_by(item: dict) -> str:
+def _network(asn: str | None) -> str:
     # « AS14618 Amazon.com, Inc. » -> « Amazon.com, Inc. »
-    network = re.sub(r"^AS\d+\s+", "", item.get("asn") or "").strip()
-    country = country_name(item["country"]) if item.get("country") else ""
-    return ", ".join(part for part in (network, country) if part) or "unknown"
+    return re.sub(r"^AS\d+\s*", "", asn or "").strip()
 
 
-def _servers_section(ip_frame: pl.DataFrame, c2_items: list[dict], sources_status: dict[str, str]) -> dict | None:
+def _servers_section(
+    ip_frame: pl.DataFrame, c2_items: list[dict], asn_pool: list[dict], sources_status: dict[str, str]
+) -> dict | None:
     """None quand aucune des deux sources n'a été lue."""
     if all(sources_status.get(name) != "ok" for name in ("feodo", "threatfox")):
         return None
     total = ip_frame.height
     if not total:
-        return {"lead": "No active server is listed this time.", "rows": []}
-    states = dict(zip(ip_frame["ip_address"].to_list(), ip_frame["status"].to_list(), strict=True))
-    online = sum(1 for s in states.values() if s == "online")
-    lead = f"{_cap(number_word(total))} {_plural(total, 'is', 'are')} listed"
-    if online == total:
-        lead += " and still " + _plural(total, "answers", "answer") + "."
-    elif online:
-        lead += f" and {'only one still answers' if online == 1 else f'{number_word(online)} still answer'}."
-    else:
-        lead += ", none known to be answering now."
+        return {"lead": "No active server is listed this time.", "identified": None, "uses": [], "networks": []}
+    rows = ip_frame.to_dicts()
+    lead = f"{total:,} {_plural(total, 'server is', 'servers are')} listed as controlling infected machines."
+    # Seul Feodo teste que le serveur répond ; ThreatFox ne fait que le signaler.
+    tested = [r for r in rows if "feodo" in (r.get("source") or "feodo")]
+    if tested and sources_status.get("feodo") == "ok":
+        online = sum(1 for r in tested if r.get("status") == "online")
+        lead += f" Of the {len(tested):,} that Feodo Tracker tests, {online:,} still {_plural(online, 'answers', 'answer')}."
     confirmed = _c2_cross_confirmed(c2_items, sources_status)
-    if confirmed and not confirmed["confirmed"]:
-        lead += " No second source confirms any of them, so check your logs before you block."
-    elif confirmed:
+    if confirmed and confirmed["confirmed"]:
         n = confirmed["confirmed"]
-        lead += f" Other sources confirm {number_word(n)} of the {number_word(confirmed['total'])} below."
+        lead += f" Other sources confirm {number_word(n)} of the {number_word(confirmed['total'])} we checked."
+    families = Counter(
+        r["malware"] for r in rows if r.get("malware") and not r["malware"].lower().startswith("unknown")
+    )
+    known = sum(families.values())
+    uses: dict[str, Counter] = {}
+    for family, n in families.items():
+        uses.setdefault(malware_uses.use_of(family), Counter())[family] += n
+    ordered = sorted(uses.items(), key=lambda kv: (kv[0] == malware_uses.OTHER_USE, -sum(kv[1].values())))
+    top = max((sum(c.values()) for _, c in ordered), default=1)
+    networks = Counter(n for item in asn_pool if (n := _network(item.get("asn"))))
+    looked_up = sum(networks.values())
     return {
         "lead": lead,
-        "rows": [
+        "identified": {
+            "share": round(known / total * 100, 1),
+            "title": f"Only {known / total:.0%} are identified"
+            if known < total / 2
+            else f"{known / total:.0%} are identified",
+            "text": f"{known:,} of {total:,} servers have a known malware family.",
+        },
+        "uses": [
             {
-                "address": item["ip_address"].replace(".", "[.]"),
-                "botnet": item.get("malware_family") or "unknown",
-                "host": _hosted_by(item),
-                "state": {"online": "Online", "offline": "Offline"}.get(states.get(item["ip_address"]), "Unknown"),
+                "label": use,
+                "count": f"{sum(c.values()):,}",
+                "width": round(sum(c.values()) / top * 100, 1),
+                "families": ", ".join(name for name, _ in c.most_common(3)),
             }
-            for item in c2_items
+            for use, c in ordered
         ],
+        "networks": _bars(networks.most_common(_TOP_N_HOSTS)) if looked_up >= 5 else [],
+        "networks_note": f"Network of {looked_up:,} of the listed addresses, the only ones looked up.",
     }
 
 
@@ -890,6 +1154,71 @@ def _sources_section(sources_status: dict[str, str]) -> dict:
 # --- Assemblage ----------------------------------------------------------------------------------
 
 
+def _delta(current: int, previous: int | None, what: str) -> str:
+    if previous is None:
+        return ""
+    if current == previous:
+        return f"as many as {what}"
+    return f"{'▲' if current > previous else '▼'} {abs(current - previous):,} {'more' if current > previous else 'fewer'} than {what}"
+
+
+def _tiles(
+    *,
+    kev: list[dict] | None,
+    kev_weekly: list[int],
+    previous_kev_count: int | None,
+    ransomware: dict | None,
+    criticals: int | None,
+    critical_trend: float | None,
+    breaches: tuple[int, int] | None,
+    today: date,
+    span: str,
+) -> list[dict]:
+    """Les quatre chiffres de la couverture. Une source en panne n'a pas de tuile, jamais un zéro."""
+    tiles = []
+    if kev is not None:
+        tiles.append(
+            {
+                "value": f"{len(kev):,}",
+                "label": f"exploited flaws added {span}",
+                "delta": _delta(len(kev), previous_kev_count, "last report"),
+                "spark": _week_columns(kev_weekly, today, 28, "flaw") if kev_weekly and max(kev_weekly) else [],
+            }
+        )
+    if ransomware and ransomware["weeks"]:
+        weeks = ransomware["weeks"]
+        values = [int(w["value"].replace(",", "")) for w in weeks]
+        tiles.append(
+            {
+                "value": f"{values[-1]:,}",
+                "label": "ransomware victims in 7 days",
+                "delta": _delta(values[-1], values[-2], "7 days before") if len(values) > 1 else "",
+                "spark": _columns(values, [w["info"] for w in weeks], 28),
+            }
+        )
+    if criticals is not None:
+        trend = critical_trend if critical_trend is not None and abs(critical_trend) >= 1 else None
+        tiles.append(
+            {
+                "value": f"{criticals:,}",
+                "label": f"critical flaws published {span}",
+                "delta": f"{'▲' if trend > 0 else '▼'} {abs(trend):.0f}% on the last report" if trend else "",
+                "spark": [],
+            }
+        )
+    if breaches is not None:
+        count, accounts = breaches
+        tiles.append(
+            {
+                "value": _format_accounts(accounts) if accounts else "0",
+                "label": f"accounts exposed in {count:,} new {_plural(count, 'breach', 'breaches')}",
+                "delta": "",
+                "spark": [],
+            }
+        )
+    return tiles
+
+
 def build_pdf_context(
     *,
     run_id: str,
@@ -898,13 +1227,12 @@ def build_pdf_context(
     generated_at: datetime,
     kpis: ReportKpis,
     cve_df: pl.DataFrame,
-    critical_items: list[dict],
     kev_df: pl.DataFrame,
     epss_by_id: dict[str, dict] | None,
     ip_frame: pl.DataFrame,
     c2_items: list[dict],
     url_frame: pl.DataFrame,
-    malware_family_pool: list[dict],
+    asn_pool: list[dict],
     breach_items: list[dict],
     breaches_count: int,
     breaches_accounts: int,
@@ -912,6 +1240,7 @@ def build_pdf_context(
     ransomware_posts_history: list,
     sources_status: dict[str, str],
     previous_kev_count: int | None = None,
+    kev_weekly: list[int] | None = None,
 ) -> dict:
     """Tout ce dont `report.html.j2` a besoin. Une section vaut None quand sa source est en panne."""
     today = period_end.astimezone(UTC).date() if period_end.tzinfo else period_end.date()
@@ -922,31 +1251,46 @@ def build_pdf_context(
         return sources_status.get(name) == "ok"
 
     kev = _kev_items(kev_df, epss_by_id, today) if read("kev") else []
+    kev_weekly = (kev_weekly or []) if read("kev") else []
+    previous_kev_count = None if long_window else previous_kev_count
     cover_title, cover_intro = _cover_text(kev, read("kev"), today, span)
-    period = format_period(period_start.date(), today)
-    families = Counter(i["malware_family"] for i in malware_family_pool if i.get("malware_family"))
+    cover = _cover_items(kev)
+    ransomware = (
+        _ransomware_section(ransomware_posts_week, ransomware_posts_history, period_end)
+        if read("ransomware_live")
+        else None
+    )
+    kev_ids = set(kev_df["cve_id"].to_list()) if kev_df.height else set()
     return {
         "run_id": run_id,
-        "period": period,
+        "period": format_period(period_start.date(), today),
         "today_label": f"{today:%A} {_long_day(today)}",
         "generated_at": f"{_long_day(generated_at.date())} {generated_at.year}, {generated_at:%H:%M} UTC",
         "span": span,
         "cover": {
             "title": cover_title,
             "intro": cover_intro,
-            "timeline": _timeline(kev[:_COVER_MAX_FLAWS], today),
-            "hidden": max(0, len(kev) - _COVER_MAX_FLAWS),
-            "has_late": any(i["days_left"] < 0 for i in kev[:_COVER_MAX_FLAWS]),
+            "tiles": _tiles(
+                kev=kev if read("kev") else None,
+                kev_weekly=kev_weekly,
+                previous_kev_count=previous_kev_count,
+                ransomware=ransomware,
+                criticals=kpis.cve_critical_count if read("nvd") else None,
+                critical_trend=kpis.cve_critical_trend_pct,
+                breaches=(breaches_count, breaches_accounts) if read("hibp") else None,
+                today=today,
+                span=span,
+            ),
+            "timeline": _timeline(cover, today),
+            "hidden": max(0, len(kev) - len(cover)),
+            "has_late": any(i["days_left"] < 0 for i in cover),
         },
-        "patch": _patch_section(kev, None if long_window else previous_kev_count) if kev else None,
-        "new_flaws": _new_flaws_section(cve_df, critical_items, kpis, span) if read("nvd") else None,
-        "ransomware": _ransomware_section(ransomware_posts_week, ransomware_posts_history, period_end, long_window)
-        if read("ransomware_live") and ransomware_posts_week
-        else None,
+        "patch": _patch_section(kev, previous_kev_count, kev_weekly, today) if kev else None,
+        "new_flaws": _new_flaws_section(cve_df, kev_ids, epss_by_id or {}, kpis, span) if read("nvd") else None,
+        "ransomware": ransomware,
         "ransomware_read": read("ransomware_live"),
         "breaches": _breaches_section(breach_items, breaches_count, breaches_accounts, span) if read("hibp") else None,
-        "links": _links_section(url_frame, sources_status, span),
-        "families": _bars(families.most_common(8)) if read("threatfox") and len(families) >= 3 else [],
-        "servers": _servers_section(ip_frame, c2_items, sources_status),
+        "links": _links_section(url_frame, sources_status, period_start, span),
+        "servers": _servers_section(ip_frame, c2_items, asn_pool, sources_status),
         "sources": _sources_section(sources_status),
     }

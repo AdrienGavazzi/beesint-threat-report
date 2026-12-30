@@ -54,3 +54,13 @@ def filter_new_entries(entries: list[KevEntry], period_start: datetime, period_e
     # entrée ajoutée le jour du run précédent, après son passage, n'apparaît dans aucun rapport.
     start, end = period_start.date(), period_end.date()
     return [entry for entry in entries if start <= entry.date_added.date() <= end]
+
+
+def weekly_added(entries: list[KevEntry], period_end: datetime, weeks: int) -> list[int]:
+    """Ajouts au catalogue par tranche de 7 jours, la plus ancienne d'abord ; la dernière finit à period_end."""
+    counts = [0] * weeks
+    for entry in entries:
+        age = (period_end.date() - entry.date_added.date()).days
+        if 0 <= age < 7 * weeks:
+            counts[weeks - 1 - age // 7] += 1
+    return counts

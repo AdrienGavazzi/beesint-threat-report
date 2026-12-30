@@ -40,7 +40,7 @@ The report is written for a reader who is not a security expert: plain language,
 
 ## Report layout (since December 2026)
 
-Six pages, deadlines first: cover → flaws to patch (KEV by due date) → new flaws → ransomware (world map by victim country) → breaches → phishing links and C2 servers → sources read. Rules that keep the figures honest:
+At most seven pages, deadlines first: cover (deadline timeline + four tiles) → flaws to patch → new flaws → ransomware (two pages) → breaches and phishing links → botnet servers and sources read. Plan behind it: `docs/plan-amelioration-rapport.md`. No server IP table in the report (the public JSON keeps the data). `load/cwe_effects.py` and `load/malware_uses.py` are hand-kept tables. Rules that keep the figures honest:
 
 - Counts come from the **full** frames, never from the top-N lists. The text gives the real period covered, and a failed or skipped source is named in the last section instead of showing a zero.
 - "This week" for ransomware.live means the `discovered` date, not `published`.
@@ -48,6 +48,7 @@ Six pages, deadlines first: cover → flaws to patch (KEV by due date) → new f
 - `pl.DataFrame(rows, infer_schema_length=None)` in `orchestrate.py` is required: a column that is empty for the first 100 rows used to make the whole NVD source fail.
 - `_FREE_HOSTS` is a hand-kept list: the report says "at least N", keep that wording.
 - One webfont only: Overpass 400/600/800, bundled.
+- Bar tables (`.bh`) need `table-layout: fixed`: with auto layout WeasyPrint shrinks the bar cell to almost nothing inside a two-column block.
 
 The old 16-page layout is gone. Names quoted below as examples (`.kpi-grid`, `.chart-row`, `.lineage-*`, `.breakdown-*`, `_build_*_svg`, Syne/Plus Jakarta Sans/JetBrains Mono) no longer exist in the code; the WeasyPrint limits they illustrate still apply.
 

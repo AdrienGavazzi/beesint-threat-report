@@ -27,7 +27,7 @@ def build_group_aggregates(
     posts_last_n_weeks: list[RansomwarePost],
     groups_by_normalized_name: dict[str, RansomwareGroup],
     period_end: datetime,
-    weeks: int = 6,
+    weeks: int = 8,
 ) -> list[dict]:
     """Un groupe = un dict {name, count, victim_count_lifetime, is_raas, sparkline_weekly_counts,
     profile_url} — jamais une liste de victimes (cf. décision produit éthique). Trié par count

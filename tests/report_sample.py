@@ -83,33 +83,38 @@ def sample_context(
             c2_active_trend_pct=None,
             malicious_url_trend_pct=None,
         ),
-        cve_df=pl.DataFrame({"cve_id": [CVE, "CVE-2026-9002"], "cvss_v3_score": [10.0, 9.8], "vendor": ["acme", None]}),
-        critical_items=[
+        cve_df=pl.DataFrame(
             {
-                "cve_id": CVE,
-                "description": critical_description,
-                "cvss_score": 10.0,
-                "cvss_source": "NVD",
-                "epss_score": 0.12,
-                "is_kev": False,
-            },
-            {"cve_id": "CVE-2026-0001", "description": "Already exploited.", "cvss_score": 9.8, "is_kev": True},
-        ],  # fmt: skip
+                "cve_id": [CVE, "CVE-2026-9002", "CVE-2026-0001"],
+                "cvss_v3_score": [10.0, 9.8, 9.8],
+                "cvss_v3_severity": ["CRITICAL"] * 3,
+                "description": [critical_description, "Second flaw.", "Already exploited."],
+                "cwe_ids": [["CWE-78"], ["CWE-787"], ["CWE-287"]],
+                "vendor": ["acme", None, "acme"],
+            }
+        ),
         kev_df=pl.DataFrame(kev) if kev else pl.DataFrame({c: [] for c in _KEV_COLUMNS}),
         epss_by_id={
+            CVE: {"epss_score": 0.12},
             "CVE-2026-0001": {"epss_score": 0.82},
             "CVE-2026-0002": {"epss_score": 0.049},
             "CVE-2026-0003": {"epss_score": 0.002},
         },
-        ip_frame=pl.DataFrame({"ip_address": ["203.0.113.10"], "status": ["online"]}),
+        ip_frame=pl.DataFrame(
+            {"ip_address": ["203.0.113.10"], "status": ["online"], "source": ["feodo"], "malware": ["QakBot"]}
+        ),
         c2_items=build_c2_items(c2),
+        asn_pool=c2,
+        kev_weekly=[3, 1, 4, 2, 2, 5, 1, 0, 2, 3, 4, len(kev)],
         url_frame=pl.DataFrame(
             {
                 "url": [PHISHING_URL, "https://a.vercel.app/", "https://bank.example/login"],
                 "sources": [["openphish"]] * 3,
+                "date_added": [NOW - day] * 3,
+                "url_status": ["online"] * 3,
+                "tags": [[], [], []],
             }
         ),
-        malware_family_pool=[],
         breach_items=[
             {
                 "name": breach_name,

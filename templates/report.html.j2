@@ -7,6 +7,10 @@
 {% endfor -%}
 </tbody></table>
 {%- endmacro -%}
+{%- macro columns(items, css="") -%}
+<div class="col {{ css }}">{% for c in items %}<div{% if c.now %} class="now"{% endif %} data-i="{{ c.info }}"><b>{{ c.value }}</b><i style="height:{{ c.h }}px"></i></div>{% endfor %}</div>
+{%- endmacro -%}
+{%- macro risk(row) -%}<span class="rk"><i style="width:{{ row.risk }}%"></i></span> {{ row.chance }}{%- endmacro -%}
 {%- macro cve(id) -%}<a href="https://nvd.nist.gov/vuln/detail/{{ id }}">{{ id }}</a>{%- endmacro -%}
 <!DOCTYPE html>
 <html lang="en">
@@ -22,15 +26,18 @@
 <div class="marque"><img alt="" src="{{ logo }}"><span>BeeSINT weekly threat report<br>{{ period }}</span></div>
 <h1>{{ cover.title }}</h1>
 <p class="intro">{{ cover.intro }}</p>
+{% if cover.tiles -%}
+<div class="tuiles">{% for t in cover.tiles %}<div class="tu"><b>{{ t.value }}</b><span>{{ t.label }}</span>{% if t.delta %}<em>{{ t.delta }}</em>{% endif %}{% if t.spark %}{{ columns(t.spark, "mini") }}<small>last {{ t.spark | length }} weeks</small>{% endif %}</div>{% endfor %}</div>
+{%- endif %}
 {% if cover.timeline -%}
 <div class="ech">
 <div class="axe" aria-hidden="true">{% for tick in cover.timeline.ticks %}<span style="width:{{ cover.timeline.tick_width }}%;text-align:{{ cover.timeline.tick_align }}">{{ tick }}</span>{% endfor %}</div>
 {% for row in cover.timeline.rows -%}
-<div class="li"><div class="qui"><b>{{ row.product }}</b>{{ row.cve_id }}</div><div class="piste" role="img" aria-label="{{ row.aria }}"><span class="jour" style="left:{{ cover.timeline.today }}%"></span><span class="donne" style="{{ row.given }}"></span>{% if row.late %}<span class="tard" style="{{ row.late }}"></span>{% endif %}<span class="mot" style="{{ row.label_style }}">{{ row.label }}</span></div></div>
+<div class="li"><div class="qui"><b>{{ row.product }}</b>{{ row.cve_id }}</div><div class="piste" role="img" aria-label="{{ row.aria }}. Chance of attack: {{ row.chance }}"><span class="jour" style="left:{{ cover.timeline.today }}%"></span><span class="donne" style="{{ row.given }}"></span>{% if row.late %}<span class="tard" style="{{ row.late }}"></span>{% endif %}<span class="pt" style="left:{{ row.dot_left }}%;width:{{ row.dot }}px;height:{{ row.dot }}px;margin:-{{ row.dot / 2 }}px 0 0 -{{ row.dot / 2 }}px"></span><span class="mot" style="{{ row.label_style }}">{{ row.label }}</span></div></div>
 {% endfor -%}
 </div>
-<div class="cle"><span><i style="background:#fff;border:2px solid #000"></i>Time given to patch</span>{% if cover.has_late %}<span><i style="background:#000"></i>Time overdue</span>{% endif %}<span><i style="width:2px;height:18px;background:#000;vertical-align:-4px;margin-left:12px"></i>This report, {{ today_label }}</span></div>
-{% if cover.hidden %}<p class="note">{{ cover.hidden }} more with later deadlines are in the table that follows.</p>{% endif %}
+<div class="cle"><span><i style="background:#fff;border:2px solid #000"></i>Time given to patch</span>{% if cover.has_late %}<span><i style="background:#000"></i>Time overdue</span>{% endif %}<span><i class="rond"></i>Due date: the bigger the dot, the more likely an attack</span><span><i class="trait"></i>This report, {{ today_label }}</span></div>
+{% if cover.hidden %}<p class="note">{{ cover.hidden }} more are listed on the next page.</p>{% endif %}
 {%- endif %}
 </div></header>
 <main class="pg">
@@ -43,15 +50,33 @@
 <section id="patch">
 <h2>{{ patch.title }}</h2>
 <p>{{ patch.lead }}</p>
-<div class="t2"><table class="pile">
-<thead><tr><th>Product</th><th>What an attacker can do</th><th>Due</th><th class="r">Chance of attack</th></tr></thead>
-<tbody>
-{% for row in patch.rows -%}
-<tr{% if row.strong %} class="fort"{% endif %}><td><strong>{{ row.product }}</strong> <span class="sub">{{ cve(row.cve_id) }}</span></td><td>{{ row.what }}</td><td class="nw" data-l="Due">{{ row.due_label }}</td><td class="r" data-l="Chance of attack">{{ row.chance }}</td></tr>
+<div class="duo">
+{% if patch.scatter %}<div><h3>Which ones first: deadline and chance of attack</h3>
+<div class="nuage" role="img" aria-label="Each dot is a flaw: further left is due sooner, higher is more likely to be attacked">
+<span class="haut">{{ patch.scatter.top }} chance of attack</span>
+<div class="zone"><span class="jour" style="left:{{ patch.scatter.today }}%"></span>
+{% for p in patch.scatter.points %}<span class="pt{% if p.late %} late{% endif %}" style="left:{{ p.left }}%;bottom:{{ p.bottom }}%" data-i="{{ p.info }}"></span>{% if p.name %}<span class="nom" style="{% if p.flip %}right:{{ 100 - p.left }}%;margin-right:-6px{% else %}left:{{ p.left }}%;margin-left:-6px{% endif %};bottom:{{ p.bottom }}%">{{ p.name }}</span>{% endif %}{% endfor %}
+</div>
+<div class="bas"><span>due {{ patch.scatter.from }}</span><span>due {{ patch.scatter.to }}</span></div>
+</div></div>{% endif %}
+{% if patch.weeks %}<div><h3>{{ patch.weeks_title }}</h3>
+{{ columns(patch.weeks) }}
+<p class="axe2">Last {{ patch.weeks | length }} weeks, this one in yellow</p></div>{% endif %}
+</div>
+<table class="pile">
+<thead><tr><th>Product</th><th>What to do</th><th>Due</th><th>Chance of attack</th></tr></thead>
+{% for group in patch.groups -%}
+<tbody{% if not group.print %} class="ecran"{% endif %}>
+<tr class="grp"><th colspan="4">{{ group.name }}: {{ group.count }}</th></tr>
+{% for row in group.rows -%}
+<tr class="{% if row.strong %}fort{% endif %}{% if not row.print %} ecran{% endif %}"><td><strong>{{ row.product }}</strong> <span class="sub">{{ cve(row.cve_id) }}</span></td><td>{{ row.action }} <span class="sub">{{ row.what }}</span></td><td class="nw" data-l="Due">{{ row.due_label }}</td><td class="nw" data-l="Chance of attack">{{ risk(row) }}</td></tr>
 {% endfor -%}
-</tbody></table></div>
+</tbody>
+{% endfor -%}
+</table>
+{% if patch.print_hidden %}<p class="note papier">{{ patch.print_hidden }} less likely ones are listed in the web version.</p>{% endif %}
 {% if patch.hidden %}<p class="note">{{ patch.hidden }} more are in the data file of this report.</p>{% endif %}
-<p class="note" style="margin-top:14px">{{ patch.note }}</p>
+<p class="note" style="margin-top:10px">{{ patch.note }}</p>
 </section>
 {%- endif %}
 
@@ -59,18 +84,25 @@
 {% if new_flaws -%}
 <h2>New vulnerabilities {{ span }}</h2>
 <p>{{ new_flaws.lead }}</p>
+<div class="duo">
+{% if new_flaws.funnel %}<div><h3>{{ new_flaws.funnel_title }}</h3>
+{{ bars(new_flaws.funnel) }}</div>{% endif %}
+{% if new_flaws.effects %}<div><h3>{{ new_flaws.effects_title }}</h3>
+{{ bars(new_flaws.effects) }}
+<p class="note">{{ new_flaws.effects_note }}</p></div>{% endif %}
+</div>
 {% if new_flaws.rows -%}
-<h3>The critical ones most likely to be attacked</h3>
+<h3>Critical, not yet on the exploited list: the most likely to be attacked</h3>
 <table class="pile">
-<thead><tr><th>Vulnerability</th><th class="r">Score</th><th>Scored by</th><th class="r">Chance of attack</th></tr></thead>
+<thead><tr><th>Vulnerability</th><th class="r">Score</th><th>Chance of attack</th></tr></thead>
 <tbody>
 {% for row in new_flaws.rows -%}
-<tr><td><strong>{{ cve(row.cve_id) }}</strong> <span class="sub">{{ row.what }}</span></td><td class="r" data-l="Score">{{ row.score }}</td><td data-l="Scored by">{{ row.scored_by }}</td><td class="r" data-l="Chance of attack">{{ row.chance }}</td></tr>
+<tr><td><strong>{{ cve(row.cve_id) }}</strong> <span class="sub">{{ row.what }}</span></td><td class="r" data-l="Score">{{ row.score }}</td><td class="nw" data-l="Chance of attack">{{ risk(row) }}</td></tr>
 {% endfor -%}
 </tbody></table>
 {%- endif %}
-{% if new_flaws.vendors %}<h3>Most affected brands</h3>
-{{ bars(new_flaws.vendors) }}{% endif %}
+{% if new_flaws.vendors %}<h3 class="ecran">Most affected brands</h3>
+<div class="ecran">{{ bars(new_flaws.vendors) }}</div>{% endif %}
 {%- else -%}
 <h2>New vulnerabilities are not available</h2>
 <p>The NIST database could not be read. This does not mean there were none.</p>
@@ -81,33 +113,33 @@
 {% if ransomware -%}
 <h2>{{ ransomware.title }}</h2>
 <p>{{ ransomware.lead }}</p>
+{% if ransomware.weeks %}<h3>{{ ransomware.weeks_title }}</h3>
+{{ columns(ransomware.weeks, "grand") }}
+<p class="axe2">Victims claimed in each of the last {{ ransomware.weeks | length }} weeks, this one in yellow</p>{% endif %}
+<h3>{{ ransomware.charts_title }}</h3>
+<p class="note">Claims per week over 8 weeks, same scale for every group. The yellow column is this week.</p>
+{% for row in ransomware.charts -%}
+<div class="rang"><h4>{{ row.label }}</h4>
+<div class="petits">{% for g in row.groups %}<div class="petit"><b>{{ g.name }}</b><span>{{ g.count }} this week, {{ g.before }} the week before</span>{{ columns(g.columns, "petite") }}<span>{{ g.countries }}</span></div>{% endfor %}</div></div>
+{% endfor -%}
+{% if ransomware.concentration %}<div class="part"><p>{{ ransomware.concentration.text }}</p><div class="fin"><i style="width:{{ ransomware.concentration.share }}%"></i></div></div>{% endif %}
+<div class="suite">
+{% if ransomware.sectors %}<h3>{{ ransomware.sectors_title }}</h3>
+{{ bars(ransomware.sectors) }}
+{% if ransomware.sectors_note %}<p class="note">{{ ransomware.sectors_note }}</p>{% endif %}{% endif %}
+<h3>{{ ransomware.country_title }}</h3>
+{% if ransomware.people %}<div class="gens" role="img" aria-label="{{ ransomware.people }} people out of 10">{% for n in range(10) %}<span{% if n < ransomware.people %} class="oui"{% endif %}><i></i><b></b></span>{% endfor %}</div>{% endif %}
 {% if ransomware.map_svg -%}
 {{ ransomware.map_svg | safe }}
 <div class="cle"><span><i class="k-"></i>None claimed</span>{% for item in ransomware.legend %}<span><i class="{{ item.css }}"></i>{{ item.label }}</span>{% endfor %}</div>
-<p class="note">{{ ransomware.map_note }}</p>
-<details open><summary>Victims in {{ "all " ~ ransomware.n_countries ~ " countries" if ransomware.n_countries > 1 else "one country" }}</summary>
-<ul class="cols">{% for c in ransomware.countries %}<li>{{ c.name }} <b>{{ "{:,}".format(c.count) }}</b></li>{% endfor %}</ul>{% if ransomware.single_countries %}<p class="note">One victim each: {{ ransomware.single_countries }}.</p>{% endif %}</details>
 {%- endif %}
-<div class="duo">
-{% if ransomware.weeks %}<div><h3>Victims per week</h3>
-<svg class="sem" font-family="Overpass,sans-serif" font-size="15" fill="#4B5058" viewBox="0 0 512 210" role="img" aria-label="Ransomware victims per week over the last {{ ransomware.weeks | length }} weeks">
-{% for bar in ransomware.weeks %}<path d="{{ bar.path }}" fill="{{ bar.color }}" data-i="{{ bar.info }}"/>{% if bar.value %}<text class="v" font-weight="600" fill="#000" x="{{ bar.x }}" y="{{ bar.y }}" text-anchor="middle">{{ bar.value }}</text>{% endif %}
-{% endfor -%}
-<text x="0" y="202">{{ ransomware.weeks | length }} weeks ago</text><text x="509" y="202" text-anchor="end">Last 7 days</text></svg></div>{% endif %}
-{% if ransomware.sectors %}<div><h3>Sectors most affected</h3>
-{{ bars(ransomware.sectors) }}</div>{% endif %}
+<p class="note">{{ ransomware.map_note }}</p>
+{% if ransomware.top_countries %}{{ bars(ransomware.top_countries) }}
+<details class="ecran"><summary>Victims in {{ "all " ~ ransomware.n_countries ~ " countries" if ransomware.n_countries > 1 else "one country" }}</summary>
+<ul class="cols">{% for c in ransomware.countries %}<li>{{ c.name }} <b>{{ "{:,}".format(c.count) }}</b></li>{% endfor %}</ul></details>{% endif %}
 </div>
-<h3>{{ ransomware.groups_title }}</h3>
-{% if ransomware.groups_lead %}<p>{{ ransomware.groups_lead }}</p>{% endif %}
-<table class="gr">
-<thead><tr><th>Group</th><th class="r">{{ span | capitalize }}</th>{% if ransomware.show_before %}<th class="r">Week before</th>{% endif %}<th>Most affected countries</th></tr></thead>
-<tbody>
-{% for g in ransomware.groups -%}
-<tr><td>{{ g.name }}</td><td class="r">{{ g.count }}</td>{% if ransomware.show_before %}<td class="r">{{ g.before }}</td>{% endif %}<td>{{ g.countries }}</td></tr>
-{% endfor -%}
-</tbody></table>
 {%- elif ransomware_read -%}
-<h2>No ransomware victim claimed {{ span }}</h2>
+<h2>No ransomware victim claimed in 7 days</h2>
 <p>The groups followed by ransomware.live published nothing new.</p>
 {%- else -%}
 <h2>Ransomware victims are not available</h2>
@@ -121,12 +153,13 @@
 {% if breaches.rows -%}
 <p>These are the breaches Have I Been Pwned published {{ span }}. Many happened much earlier. If you had an account there, change that password wherever you reused it.</p>
 <table class="pile">
-<thead><tr><th>Organisation</th><th class="r">Accounts</th><th>Date of breach</th><th>What leaked</th></tr></thead>
+<thead><tr><th>Organisation</th><th>Accounts</th><th>Date of breach</th>{% for c in breaches.columns %}<th class="p">{{ c }}</th>{% endfor %}</tr></thead>
 <tbody>
 {% for row in breaches.rows -%}
-<tr><td><strong>{{ row.name }}</strong>{% if not row.verified %} <span class="sub">Not verified</span>{% endif %}</td><td class="r" data-l="Accounts">{{ row.accounts }}</td><td class="nw" data-l="Date">{{ row.date }}</td><td>{{ row.leaked }}</td></tr>
+<tr><td><strong>{{ row.name }}</strong>{% if not row.verified %} <span class="sub">Not verified</span>{% endif %}</td><td class="nw" data-l="Accounts"><span class="rk"><i style="width:{{ row.bar }}%"></i></span> {{ row.accounts }}</td><td class="nw" data-l="Date">{{ row.date }}</td>{% for leaked in row.dots %}<td class="p" data-l="{{ breaches.columns[loop.index0] }}"><span class="dot{% if leaked %} on{% endif %}" role="img" aria-label="{{ "leaked" if leaked else "not listed" }}"></span></td>{% endfor %}</tr>
 {% endfor -%}
 </tbody></table>
+<p class="note">A filled dot means this kind of data leaked. Other kinds of data are not shown.</p>
 {% if breaches.hidden %}<p class="note">{{ breaches.hidden }} smaller ones are in the total but not in this table.</p>{% endif %}
 {%- else -%}
 <p>Have I Been Pwned published none.</p>
@@ -140,44 +173,41 @@
 <section id="infra">
 <h2>{{ links.title }}</h2>
 <p>{{ links.lead }}</p>
-{% if links.hosts and families -%}
-<div class="duo"><div><h3>Phishing links per free host</h3>
-{{ bars(links.hosts) }}</div><div><h3>Servers per malware family</h3>
-{{ bars(families) }}</div></div>
-{%- elif links.hosts -%}
-<h3>Phishing links per free host</h3>
-{{ bars(links.hosts) }}
-{%- elif families -%}
-<h3>Servers per malware family</h3>
-{{ bars(families) }}
-{%- endif %}
+{% if links.types %}{% if links.types_title %}<h3>{{ links.types_title }}</h3>{% endif %}
+<div class="split">{% for t in links.types %}<i class="s{{ loop.index0 }}" style="width:{{ t.width }}%"></i>{% endfor %}</div>
+<div class="cle">{% for t in links.types %}<span><i class="s{{ loop.index0 }}"></i>{{ t.label }}: {{ t.count }}</span>{% endfor %}</div>{% endif %}
+<div class="duo">
+{% if links.hosts %}<div><h3>{{ links.hosts_title }}</h3>
+{{ bars(links.hosts) }}</div>{% endif %}
+{% if links.tags %}<div><h3>What the new malware links are tagged as</h3>
+{{ bars(links.tags) }}</div>{% endif %}
+</div>
+<div class="suite">
 <h3>Botnet control servers</h3>
 {% if servers -%}
 <p>{{ servers.lead }}</p>
-{% if servers.rows -%}
-<table class="pile">
-<thead><tr><th>Address</th><th>Botnet</th><th>Hosted by</th><th>State</th></tr></thead>
-<tbody>
-{% for row in servers.rows -%}
-<tr><td><strong>{{ row.address }}</strong></td><td data-l="Botnet">{{ row.botnet }}</td><td data-l="Hosted by">{{ row.host }}</td><td data-l="State">{{ row.state }}</td></tr>
-{% endfor -%}
-</tbody></table>
-{%- endif %}
+{% if servers.identified %}<div class="part"><p><b>{{ servers.identified.title }}.</b> {{ servers.identified.text }}</p><div class="fin"><i style="width:{{ servers.identified.share }}%"></i></div></div>{% endif %}
+<div class="duo">
+{% if servers.uses %}<div><h3>What the identified ones are used for</h3>
+<table class="bh"><tbody>{% for u in servers.uses %}<tr><td class="l">{{ u.label }}<span class="sub">{{ u.families }}</span></td><td><div class="b" style="width:{{ u.width }}%"></div></td><td class="n">{{ u.count }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if servers.networks %}<div><h3>Which networks host them</h3>
+{{ bars(servers.networks) }}
+<p class="note">{{ servers.networks_note }}</p></div>{% endif %}
+</div>
 {%- else -%}
 <p>Not available: their sources could not be read.</p>
 {%- endif %}
+</div>
 </section>
 
 <section id="sources">
 <h2>{{ sources.title }}</h2>
 <p>{{ sources.lead }}</p>
-<table class="pile">
-<thead><tr><th>Source</th><th>Used for</th><th>Status</th></tr></thead>
-<tbody>
+<ul class="src">
 {% for row in sources.rows -%}
-<tr><td><a href="{{ row.url }}">{{ row.name }}</a></td><td>{{ row.purpose }}</td><td data-l="Status"{% if not row.ok %} class="non"{% endif %}>{{ row.status }}</td></tr>
+<li{% if not row.ok %} class="non"{% endif %}><a href="{{ row.url }}">{{ row.name }}</a><span>{{ row.purpose }}</span><b>{{ row.status }}</b></li>
 {% endfor -%}
-</tbody></table>
+</ul>
 <p class="note" style="margin-top:14px">Country borders: Natural Earth, public domain, with Crimea shown as part of Ukraine. Made on {{ generated_at }}, run {{ run_id }}.</p>
 </section>
 </main>

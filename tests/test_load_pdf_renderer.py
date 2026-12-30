@@ -95,4 +95,4 @@ def test_render_pdf_creates_a_short_file(tmp_path):
     assert output.read_bytes().startswith(b"%PDF")
     page = tmp_path / "report.html"
     page.write_text(html, encoding="utf-8")
-    assert _pdf_pages(page) <= 6
+    assert _pdf_pages(page) <= 7

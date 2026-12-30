@@ -255,6 +255,9 @@ async def _run_nvd_source(
         return pl.DataFrame(schema=_CVE_EMPTY_SCHEMA), "failed"
 
 
+_KEV_HISTORY_WEEKS = 12
+
+
 async def _run_kev_source(
     client: httpx.AsyncClient,
     settings: Settings,
@@ -263,6 +266,7 @@ async def _run_kev_source(
     period_end,
     base_path: str,
     storage_options: dict | None,
+    weekly_out: list[int] | None = None,
 ) -> tuple[pl.DataFrame, str]:
     try:
         key = cache_key("kev", {"feed_url": settings.kev_feed_url})
@@ -275,6 +279,9 @@ async def _run_kev_source(
         valid, rejected = validate_batch(raw, KevEntry, source="kev", run_id=run_id)
         status = _write_quarantine(base_path, storage_options, "kev", run_id, rejected, len(valid))
         deduped = dedup.dedup_kev(valid)
+        # Historique compté sur tout le catalogue, avant de ne garder que la période.
+        if weekly_out is not None:
+            weekly_out.extend(kev.weekly_added(deduped, period_end, _KEV_HISTORY_WEEKS))
         new_entries = kev.filter_new_entries(deduped, period_start, period_end)
         if len(new_entries) > settings.max_results_kev:
             logger.warning("kev: cap MAX_RESULTS_KEV=%s atteint, résultats tronqués", settings.max_results_kev)
@@ -744,7 +751,7 @@ def _build_top_ips(
 # Version de la façon de compter. 2 = critiques/élevées toutes notations confondues, liens
 # malveillants URLhaus + OpenPhish (fin 2026). À incrémenter à chaque changement de définition : une
 # tendance n'est affichée que si les deux rapports comparés ont compté pareil.
-COUNTING_VERSION = 2
+COUNTING_VERSION = 3
 
 _MIN_WINDOW_DAYS = 6
 _MAX_WINDOW_DAYS = 35
@@ -946,6 +953,7 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
         # Sources indépendantes : lancées ensemble, la durée totale est celle de la plus lente (NVD).
         # Chaque _run_*_source capture ses propres erreurs, gather() ne peut donc pas en propager.
+        kev_weekly: list[int] = []
         window_args = (client, settings, run_id, period_start, period_end, base_path, storage_options)
         snapshot_args = (client, settings, run_id, manifest, base_path, storage_options)
         observed_args = (client, settings, run_id, period_end, base_path, storage_options)
@@ -960,7 +968,7 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
             (ransomware_posts_week, ransomware_posts_history, ransomware_groups, ransomware_live_status),
         ) = await asyncio.gather(
             _timed("nvd", _run_nvd_source(*window_args)),
-            _timed("kev", _run_kev_source(*window_args)),
+            _timed("kev", _run_kev_source(*window_args, weekly_out=kev_weekly)),
             _timed("feodo", _run_feodo_source(*snapshot_args)),
             _timed("urlhaus", _run_urlhaus_source(*snapshot_args)),
             _timed("threatfox", _run_threatfox_source(*observed_args)),
@@ -1086,6 +1094,7 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
             ransomware_active_groups_count=ransomware_active_groups_count,
             ransomware_victim_count=ransomware_victim_count,
             untrusted_trends=untrusted_trends,
+            period_start=period_start,
         )
 
         top_cves = _build_top_cves(ranked_cves, kev_df, epss_data)
@@ -1179,19 +1188,19 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
                     generated_at=datetime.now(UTC),
                     kpis=report_kpis,
                     cve_df=cve_df,
-                    critical_items=top_cves,
                     kev_df=kev_df,
                     epss_by_id=epss_data,
                     ip_frame=ip_frame,
                     c2_items=c2_items,
                     url_frame=url_frame,
-                    malware_family_pool=malware_family_pool_items,
+                    asn_pool=asn_pool_items,
                     breach_items=breach_items,
                     breaches_count=breaches_new_count,
                     breaches_accounts=breaches_total_accounts_exposed,
                     ransomware_posts_week=ransomware_posts_week,
                     ransomware_posts_history=ransomware_posts_history,
                     sources_status=sources_status,
+                    kev_weekly=kev_weekly,
                     previous_kev_count=(
                         previous_entry.get("kev_new_count")
                         if previous_entry and "kev" not in untrusted_trends

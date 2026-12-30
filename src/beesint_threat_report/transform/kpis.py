@@ -66,6 +66,7 @@ def compute_kpis(
     ransomware_active_groups_count: int = 0,
     ransomware_victim_count: int = 0,
     untrusted_trends: frozenset[str] = frozenset(),
+    period_start: datetime | None = None,
 ) -> ReportKpis:
     """`untrusted_trends` : familles de chiffres sans comparaison honnête possible avec la semaine
     passée (source en panne, durée ou définition différente) — tendance laissée à None."""
@@ -96,7 +97,11 @@ def compute_kpis(
         kev_ransomware_count = 0
 
     c2_active_count = feodo_df.filter(pl.col("status") == "online").height if feodo_df.height else 0
-    malicious_url_count = url_df.filter(pl.col("url_status") == "online").height if url_df.height else 0
+    # Le flux URLhaus est tout le stock encore en ligne : seuls les liens ajoutés dans la période comptent.
+    new_urls = url_df
+    if url_df.height and period_start is not None:
+        new_urls = url_df.filter(pl.col("date_added") >= period_start)
+    malicious_url_count = new_urls.filter(pl.col("url_status") == "online").height if new_urls.height else 0
 
     top_countries = [
         {"country": row["country"], "country_name": country_name(row["country"]), "count": row["count"]}
