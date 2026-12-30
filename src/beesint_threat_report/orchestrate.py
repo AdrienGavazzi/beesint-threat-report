@@ -112,8 +112,8 @@ _URLHAUS_EMPTY_SCHEMA = {
     "threat": pl.Utf8,
     "tags": pl.List(pl.Utf8),
 }
-# Cut plus large que le top-10 IP (table/carte) réservé au seul breakdown ASN — le géoloc
-# ip-api.com reste borné (pas le feed complet) pour la même discipline de coût que
+# Cut plus large que le top-10 IP (table/carte) réservé au seul breakdown ASN — la
+# localisation reste bornée (pas le feed complet) pour la même discipline de coût que
 # Shodan/Spamhaus/GreyNoise, tout en donnant un signal de distribution ASN réel plutôt que 10
 # lignes à count=1 chacune.
 _ASN_BREAKDOWN_TOP_N = 60
@@ -137,13 +137,6 @@ def _records_to_frame(records: list, schema: dict) -> pl.DataFrame:
     if null_cols:
         df = df.with_columns([pl.col(c).cast(schema[c]) for c in null_cols])
     return df
-
-
-async def _fetch_geo_wrapped(client: httpx.AsyncClient, ip_records: list[FeodoIpRecord], batch_url: str) -> list[dict]:
-    # cache.get_or_fetch attend list[dict] — le dict {ip: {...}} de geoloc est enveloppé
-    # dans une liste à un élément pour respecter ce contrat générique.
-    geo = await geoloc.enrich_ips_geoloc(client, ip_records, batch_url)
-    return [geo]
 
 
 def _read_json(base_path: str, storage_options: dict | None, relative_path: str):
@@ -895,15 +888,8 @@ async def _run_geoloc(client: httpx.AsyncClient, settings: Settings, ip_frame: p
     if not ip_frame.height:
         return {}, "ok"
     try:
-        records = [FeodoIpRecord(**row) for row in ip_frame.select(list(_FEODO_EMPTY_SCHEMA.keys())).to_dicts()]
-        key = cache_key("geoloc", {"ips": sorted(r.ip_address for r in records)})
-        raw = await get_or_fetch(
-            key,
-            lambda: _fetch_geo_wrapped(client, records, settings.ip_api_batch_url),
-            settings.cache_dir,
-            settings.force_refresh,
-        )
-        geo = raw[0] if raw else {}
+        ips = ip_frame["ip_address"].to_list()
+        geo = await geoloc.enrich_ips_geoloc(client, ips, settings.dbip_base_url, datetime.now(UTC).date())
         return geo, "ok" if geo else "failed"
     except Exception as exc:
         logger.warning("geoloc: échec, pays non renseignés (%s)", type(exc).__name__)

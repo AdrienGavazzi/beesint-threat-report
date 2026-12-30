@@ -388,3 +388,21 @@ def test_cwe_effect_takes_the_first_known_weakness():
 def test_malware_use_ignores_spelling():
     assert use_of("Cobalt Strike") == "Remote control of a machine"
     assert use_of("win.unheard_of") == "Other or not classified"
+
+
+def test_tiny_phishing_share_has_no_title_nor_bar():
+    """Semaine réelle : 300 liens d'hameçonnage pour 129 868 de logiciels malveillants, soit « 0 % »."""
+    day = NOW.replace(hour=0)
+    urls = [f"https://login{i}.pages.dev/a" for i in range(2)] + [f"http://203.0.113.{i}/x" for i in range(98)]
+    frame = pl.DataFrame(
+        {
+            "url": urls,
+            "sources": [["openphish"]] * 2 + [["urlhaus"]] * 98,
+            "date_added": [day] * 100,
+            "url_status": ["online"] * 100,
+            "tags": [["elf"]] * 100,
+        }
+    )
+    links = sample_context(url_frame=frame)["links"]
+    assert links["types"] == [] and links["types_title"] == ""
+    assert "of the 2 phishing links" in links["lead"] and "98 new links" in links["lead"]

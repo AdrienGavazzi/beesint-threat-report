@@ -1,9 +1,10 @@
 import re
+from datetime import date
 from pathlib import Path
 
 import jinja2
 import pytest
-from report_sample import PHISHING_URL, sample_context
+from report_sample import PHISHING_URL, kev_row, sample_context
 
 from beesint_threat_report.load.pdf_renderer import render_html, render_pdf
 
@@ -14,6 +15,14 @@ except OSError:  # Pango/GTK absent (Windows nu) : les tests du HTML restent uti
 
 needs_weasyprint = pytest.mark.skipif(weasyprint is None, reason="Pango/GTK absent sur cette machine")
 _ROOT = Path(__file__).resolve().parents[1]
+# Noms de produits relevés dans un vrai rapport : ils prennent plusieurs lignes dans la colonne.
+_LONG_PRODUCTS = [
+    "GLPI Project / Teclib GLPI",
+    "Six Apart Movable Type",
+    "ServiceNow AI Platform",
+    "Apple iOS and iPadOS",
+    "Validator Nu.Validator",
+]
 
 
 def _markup(html: str) -> str:
@@ -95,4 +104,20 @@ def test_render_pdf_creates_a_short_file(tmp_path):
     assert output.read_bytes().startswith(b"%PDF")
     page = tmp_path / "report.html"
     page.write_text(html, encoding="utf-8")
+    assert _pdf_pages(page) <= 7
+
+
+@needs_weasyprint
+def test_heavy_week_still_fits_seven_pages(tmp_path):
+    text = "An unauthenticated remote attacker can " + "execute arbitrary operating system commands " * 6
+    kev = [
+        kev_row(f"CVE-2026-{100000 + i}", date(2026, 12, day), product, text=text)
+        for i, (day, product) in enumerate([(d, p) for d in (23, 31) for p in _LONG_PRODUCTS] + [(31, "Acme Mail")] * 3)
+    ]
+    epss = {row["cve_id"]: {"epss_score": 0.8 - i * 0.04, "epss_percentile": 0.9} for i, row in enumerate(kev)}
+    context = sample_context(kev=kev, epss_by_id=epss)
+    printed = [r for g in context["patch"]["groups"] for r in g["rows"] if r["print"]]
+    assert 4 <= len(printed) < len(kev)
+    page = tmp_path / "report.html"
+    page.write_text(render_html(context), encoding="utf-8")
     assert _pdf_pages(page) <= 7

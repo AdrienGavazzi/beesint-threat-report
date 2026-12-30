@@ -8,7 +8,7 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 
 logger = logging.getLogger(__name__)
 
-_CONCURRENCY = 2  # tier gratuit très limité en rate — concurrence basse, cf. geoloc.py (ip-api.com)
+_CONCURRENCY = 2  # tier gratuit très limité en rate — concurrence basse
 
 
 class GreyNoiseRateLimitedError(Exception):

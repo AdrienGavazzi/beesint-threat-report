@@ -1,6 +1,9 @@
+import gzip
 import json
 import re
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import boto3
 import httpx
@@ -11,12 +14,13 @@ from moto.server import ThreadedMotoServer
 
 from beesint_threat_report import orchestrate
 from beesint_threat_report.config import Settings
+from beesint_threat_report.transform import geoloc
 
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 FEODO_URL = "https://feodotracker.abuse.ch/downloads/ipblocklist.json"
 URLHAUS_URL = re.compile(r"https://urlhaus-api\.abuse\.ch/v2/files/exports/[^/]+/online\.csv")
-IPAPI_URL = "http://ip-api.com/batch"
+DBIP_URL = r"https://download\.db-ip\.com/free/.*"
 THREATFOX_URL = "https://threatfox-api.abuse.ch/api/v1/"
 SHODAN_URL_REGEX = r"https://internetdb\.shodan\.io/.*"
 SPAMHAUS_DROP_URL = "https://www.spamhaus.org/drop/drop.txt"
@@ -95,6 +99,14 @@ def _stub_render_pdf(html, output_path):
     return output_path
 
 
+@pytest.fixture(autouse=True)
+def _fake_geoip(monkeypatch):
+    place = {"country": {"names": {"en": "United States"}}}
+    monkeypatch.setattr(
+        geoloc.maxminddb, "open_database", lambda path: nullcontext(SimpleNamespace(get=lambda ip: place))
+    )
+
+
 def _mock_all_sources(mock, feodo_up: bool = True):
     mock.get(NVD_URL).mock(return_value=httpx.Response(200, json=load_fixture("nvd_response.json")))
     mock.get(KEV_URL).mock(return_value=httpx.Response(200, json=_kev_fixture_within_current_window()))
@@ -104,7 +116,7 @@ def _mock_all_sources(mock, feodo_up: bool = True):
         mock.get(FEODO_URL).mock(side_effect=httpx.ConnectError("network down"))
     mock.get(url__regex=URLHAUS_URL).mock(return_value=httpx.Response(200, text=URLHAUS_CSV))
     mock.post(THREATFOX_URL).mock(return_value=httpx.Response(200, json={"query_status": "ok", "data": []}))
-    mock.post(IPAPI_URL).mock(return_value=httpx.Response(200, json=load_fixture("ip_api_batch_response.json")))
+    mock.get(url__regex=DBIP_URL).mock(return_value=httpx.Response(200, content=gzip.compress(b"mmdb")))
     # Shodan InternetDB (1 requête par IP top-N) et Spamhaus DROP/EDROP (1 requête chacun) —
     # nouvelles sources d'enrichissement C2 toujours appelées sans clé dès que ip_list est non
     # vide. Mockées en "pas de données" : leur merge/format est déjà testé dans
@@ -168,7 +180,7 @@ async def test_orchestrate_e2e_success_writes_all_artifacts_with_run_id(tmp_path
 async def test_orchestrate_e2e_degraded_source_still_produces_partial_report(tmp_path, monkeypatch, moto_server):
     monkeypatch.setattr(orchestrate, "load_settings", lambda: _settings(tmp_path, moto_server))
 
-    # Feodo échoue entièrement -> aucune IP retenue -> geoloc/ip-api jamais appelé,
+    # Feodo échoue entièrement -> aucune IP retenue -> geoloc jamais appelé,
     # c'est le comportement attendu (pas tous les routes mockées ne sont donc sollicitées).
     with respx.mock(assert_all_called=False) as mock:
         _mock_all_sources(mock, feodo_up=False)

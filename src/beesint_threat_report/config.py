@@ -27,7 +27,7 @@ class Settings:
     # les exports exigent la clé abuse.ch DANS l'URL (même clé que ThreatFox). Ne jamais
     # journaliser l'URL complète, cf. extract/urlhaus.py.
     urlhaus_feed_url: str = "https://urlhaus-api.abuse.ch/v2/files/exports/{auth_key}/online.csv"
-    ip_api_batch_url: str = "http://ip-api.com/batch"
+    dbip_base_url: str = "https://download.db-ip.com/free"  # DB-IP Lite (CC BY 4.0), sans clé
     threatfox_auth_key: str | None = None  # optionnel (Lot 7) — étape sautée si absente
     threatfox_base_url: str = "https://threatfox-api.abuse.ch/api/v1/"
     shodan_internetdb_base_url: str = "https://internetdb.shodan.io"  # gratuit, sans clé

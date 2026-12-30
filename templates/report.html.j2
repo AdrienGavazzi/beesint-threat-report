@@ -69,7 +69,7 @@
 <tbody{% if not group.print %} class="ecran"{% endif %}>
 <tr class="grp"><th colspan="4">{{ group.name }}: {{ group.count }}</th></tr>
 {% for row in group.rows -%}
-<tr class="{% if row.strong %}fort{% endif %}{% if not row.print %} ecran{% endif %}"><td><strong>{{ row.product }}</strong> <span class="sub">{{ cve(row.cve_id) }}</span></td><td>{{ row.action }} <span class="sub">{{ row.what }}</span></td><td class="nw" data-l="Due">{{ row.due_label }}</td><td class="nw" data-l="Chance of attack">{{ risk(row) }}</td></tr>
+<tr class="{% if row.strong %}fort{% endif %}{% if not row.print %} ecran{% endif %}"><td><strong>{{ row.product }}</strong> <span class="sub">{{ cve(row.cve_id) }}</span></td><td>{{ row.action }} <span class="sub ecran">{{ row.what }}</span><span class="sub papier">{{ row.what_print }}</span></td><td class="nw" data-l="Due">{{ row.due_label }}</td><td class="nw" data-l="Chance of attack">{{ risk(row) }}</td></tr>
 {% endfor -%}
 </tbody>
 {% endfor -%}

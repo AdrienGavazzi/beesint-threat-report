@@ -50,7 +50,7 @@ async def fetch_internetdb_for_ips(
     concurrency: int = _CONCURRENCY,
 ) -> list[dict]:
     """Un appel HTTP par IP (pas de endpoint batch sur le tier gratuit InternetDB) — semaphore
-    pour borner la concurrence, même philosophie que geoloc.py (rate-limit ip-api.com). N'est
+    pour borner la concurrence. N'est
     censé être appelé que sur la liste déjà réduite post rank_top_n_ips (orchestrate.py), jamais
     sur le feed FeodoTracker complet non trié."""
     semaphore = asyncio.Semaphore(concurrency)

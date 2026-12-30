@@ -4,6 +4,7 @@ pydantic-settings==2.14.1
 pandera[polars]==0.20.4
 s3fs==2026.6.0
 tenacity==9.0.0
+maxminddb==3.3.0
 httpx==0.28.1
 python-dotenv==1.0.1
 python-json-logger==3.3.0

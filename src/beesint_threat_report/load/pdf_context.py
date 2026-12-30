@@ -226,8 +226,13 @@ _TOP_N_SECTORS = 6
 _TOP_N_HOSTS = 6
 _TOP_N_MAP_COUNTRIES = 8
 _GROUP_WEEKS = 8
-_PATCH_PRINT_ROWS = 9
+# Page « à corriger » du PDF : la liste s'arrête quand les lignes de texte sont pleines, pas à un nombre
+# fixe de failles, sinon une semaine aux textes longs déborde sur la page suivante.
+_PATCH_PRINT_LINES = 27
+_PATCH_PRINT_TEXT_LEN = 90
+_PATCH_CHARS_PER_LINE = {"product": 22, "action": 55, "what": 62}
 _ATTACK_CHANCE_FUNNEL = 0.05
+_MIN_PHISHING_SHARE = 0.05  # en dessous, « 0 % » et une barre d'une seule couleur n'apprennent rien
 _ACTION_LEN = 90
 _HISTORY_WEEKS = 12
 _FREE_HOSTING_HIGHLIGHT_PCT = 25
@@ -294,7 +299,7 @@ _SOURCES = [
     ("urlhaus", "abuse.ch URLhaus", "https://urlhaus.abuse.ch", "Malware links"),
     ("threatfox", "abuse.ch ThreatFox", "https://threatfox.abuse.ch", "Malware families"),
     ("feodo", "abuse.ch Feodo Tracker", "https://feodotracker.abuse.ch", "Botnet servers"),
-    ("geoloc", "ip-api.com", "https://ip-api.com", "Location of botnet servers"),
+    ("geoloc", "IP Geolocation by DB-IP", "https://db-ip.com", "Location of botnet servers (CC BY 4.0)"),
     ("shodan_internetdb", "Shodan InternetDB", "https://internetdb.shodan.io", "Open ports, data file only"),
     (
         "spamhaus_drop",
@@ -612,7 +617,7 @@ def _patch_section(items: list[dict], previous_kev_count: int | None, weekly: li
         else f"CISA does not know of any ransomware group using {'this flaw' if n == 1 else 'these flaws'}."
     )
     order = sorted(items, key=lambda i: -(i["epss"] or 0))
-    groups, shown = [], 0
+    groups, shown, printed, lines = [], 0, 0, 0
     for name, test in (
         ("Overdue", lambda d: d < 0),
         ("Due within 7 days", lambda d: 0 <= d <= 7),
@@ -624,14 +629,16 @@ def _patch_section(items: list[dict], previous_kev_count: int | None, weekly: li
         cut = []
         for item in rows:
             if shown < _KEV_TABLE_MAX:
-                cut.append(
-                    item
-                    | {
-                        "risk": _risk(item["epss"]),
-                        "action": _plain_action(item.get("action") or ""),
-                        "print": shown < _PATCH_PRINT_ROWS,
-                    }
-                )
+                row = item | {
+                    "risk": _risk(item["epss"]),
+                    "action": _plain_action(item.get("action") or ""),
+                    "what_print": _truncate_at_word(item["what"], _PATCH_PRINT_TEXT_LEN),
+                }
+                # Un titre de groupe prend lui aussi de la place, environ deux lignes.
+                lines += _print_lines(row) + (0 if cut else 2)
+                row["print"] = lines <= _PATCH_PRINT_LINES
+                printed += row["print"]
+                cut.append(row)
             shown += 1
         groups.append({"name": name, "count": len(rows), "rows": cut, "print": any(r["print"] for r in cut)})
     return {
@@ -642,9 +649,17 @@ def _patch_section(items: list[dict], previous_kev_count: int | None, weekly: li
         "weeks": _week_columns(weekly, today, 84, "flaw") if weekly and max(weekly) else [],
         "weeks_title": _weeks_title(weekly, "flaws added to the exploited list"),
         "hidden": max(0, n - _KEV_TABLE_MAX),
-        "print_hidden": max(0, min(n, _KEV_TABLE_MAX) - _PATCH_PRINT_ROWS),
+        "print_hidden": min(n, _KEV_TABLE_MAX) - printed,
         "note": note,
     }
+
+
+def _print_lines(row: dict) -> int:
+    """Hauteur estimée d'une ligne du tableau imprimé, en lignes de texte."""
+    size = _PATCH_CHARS_PER_LINE
+    left = math.ceil(len(row["product"]) / size["product"]) + 1  # nom puis identifiant CVE
+    right = math.ceil(len(row["action"]) / size["action"]) + math.ceil(len(row["what_print"]) / size["what"])
+    return max(left, right)
 
 
 def _plain_action(text: str) -> str:
@@ -1043,6 +1058,8 @@ def _links_section(url_frame: pl.DataFrame, sources_status: dict[str, str], peri
             sentences.append(f"URLhaus still lists {stock:,} online, old ones included.")
     types = [(label, n) for label, n in (("Phishing", len(phishing)), ("Malware", len(malware))) if n]
     total = sum(n for _, n in types)
+    if total and len(phishing) / total < _MIN_PHISHING_SHARE:
+        types = []  # les deux nombres restent dans le texte d'introduction
     hosts = Counter(_host_of(u) for u in [*phishing, *malware]).most_common(_TOP_N_HOSTS)
     top_tags = tags.most_common(_TOP_N_HOSTS)
     return {

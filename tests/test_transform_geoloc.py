@@ -1,4 +1,6 @@
-from datetime import UTC, datetime
+import gzip
+from contextlib import nullcontext
+from datetime import date
 
 import httpx
 import pytest
@@ -6,76 +8,68 @@ import respx
 
 from beesint_threat_report.transform import geoloc
 from beesint_threat_report.transform.geoloc import enrich_ips_geoloc
-from beesint_threat_report.validate.schemas import FeodoIpRecord
 
-BATCH_URL = "http://ip-api.com/batch"
-
-
-def _feodo(ip: str) -> FeodoIpRecord:
-    return FeodoIpRecord(
-        ip_address=ip,
-        port=None,
-        status="online",
-        malware="Heodo",
-        first_seen=datetime(2026, 5, 1, tzinfo=UTC),
-        last_online=None,
-        country=None,
-        as_number=None,
-        as_name=None,
-    )
+BASE = "https://download.db-ip.com/free"
+TODAY = date(2027, 1, 2)
+CITY = {
+    "203.0.113.10": {
+        "city": {"names": {"en": "New York"}},
+        "country": {"names": {"en": "United States"}},
+        "location": {"latitude": 40.7, "longitude": -74.0},
+    }
+}
+ASN = {"203.0.113.10": {"autonomous_system_number": 64500, "autonomous_system_organization": "Example Net"}}
 
 
-@pytest.mark.asyncio
-async def test_enrich_ips_geoloc_omits_failed_status():
-    records = [_feodo("203.0.113.10"), _feodo("198.51.100.20")]
-    with respx.mock() as mock:
-        mock.post(BATCH_URL).mock(
-            return_value=httpx.Response(
-                200,
-                json=[
-                    {
-                        "status": "success",
-                        "query": "203.0.113.10",
-                        "lat": 1.0,
-                        "lon": 2.0,
-                        "country": "US",
-                        "city": "NYC",
-                        "isp": "Example",
-                        "as": "AS1",
-                    },
-                    {"status": "fail", "query": "198.51.100.20", "message": "private range"},
-                ],
-            )
-        )
-        async with httpx.AsyncClient() as client:
-            result = await enrich_ips_geoloc(client, records, BATCH_URL)
+def _fake_reader(monkeypatch) -> None:
+    """Remplace la lecture MMDB : `maxminddb` sait lire une base, pas en fabriquer une."""
+    monkeypatch.setattr(geoloc.maxminddb, "open_database", lambda path: nullcontext(CITY if "city" in path else ASN))
 
-    assert set(result.keys()) == {"203.0.113.10"}
-    assert result["203.0.113.10"]["country"] == "US"
+
+def _ok() -> httpx.Response:
+    return httpx.Response(200, content=gzip.compress(b"mmdb"))
+
+
+async def _enrich(ips: list[str]) -> dict[str, dict]:
+    async with httpx.AsyncClient() as client:
+        return await enrich_ips_geoloc(client, ips, BASE, TODAY)
 
 
 @pytest.mark.asyncio
-async def test_enrich_ips_geoloc_batches_over_100_ips(monkeypatch):
-    async def _no_sleep(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(geoloc.asyncio, "sleep", _no_sleep)
-    records = [_feodo(f"10.0.{i // 256}.{i % 256}") for i in range(150)]
-
-    call_count = {"n": 0}
-
-    def _responder(request: httpx.Request) -> httpx.Response:
-        call_count["n"] += 1
-        ips = request.content
-        import json as _json
-
-        queried = _json.loads(ips)
-        return httpx.Response(200, json=[{"status": "success", "query": ip, "lat": 0, "lon": 0} for ip in queried])
-
+async def test_lookup_keeps_the_fields_used_by_the_report(monkeypatch):
+    _fake_reader(monkeypatch)
     with respx.mock() as mock:
-        mock.post(BATCH_URL).mock(side_effect=_responder)
-        async with httpx.AsyncClient() as client:
-            result = await enrich_ips_geoloc(client, records, BATCH_URL)
+        mock.get(f"{BASE}/dbip-city-lite-2027-01.mmdb.gz").mock(return_value=_ok())
+        mock.get(f"{BASE}/dbip-asn-lite-2027-01.mmdb.gz").mock(return_value=_ok())
+        result = await _enrich(["203.0.113.10", "10.0.0.1"])
 
-    assert call_count["n"] == 2
-    assert len(result) == 150
+    assert result == {
+        "203.0.113.10": {
+            "lat": 40.7,
+            "lon": -74.0,
+            "country": "United States",
+            "city": "New York",
+            "asn": "AS64500 Example Net",
+        }
+    }
+
+
+@pytest.mark.asyncio
+async def test_previous_month_is_used_when_the_new_file_is_not_published(monkeypatch):
+    _fake_reader(monkeypatch)
+    with respx.mock() as mock:
+        for kind in ("city", "asn"):
+            mock.get(f"{BASE}/dbip-{kind}-lite-2027-01.mmdb.gz").mock(return_value=httpx.Response(404))
+            mock.get(f"{BASE}/dbip-{kind}-lite-2026-12.mmdb.gz").mock(return_value=_ok())
+        result = await _enrich(["203.0.113.10"])
+
+    assert result["203.0.113.10"]["country"] == "United States"
+
+
+@pytest.mark.asyncio
+async def test_download_failure_is_raised(monkeypatch):
+    _fake_reader(monkeypatch)
+    with respx.mock() as mock:
+        mock.get(f"{BASE}/dbip-city-lite-2027-01.mmdb.gz").mock(return_value=httpx.Response(403))
+        with pytest.raises(httpx.HTTPStatusError):
+            await _enrich(["203.0.113.10"])

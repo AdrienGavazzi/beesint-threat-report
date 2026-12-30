@@ -22,7 +22,7 @@ cloud.
 | GitHub Actions (CI + cron ETL) | Intégration/déploiement continu | CI/CD, DevOps |
 | Sentry + anomaly checks | Observabilité, data quality monitoring | Monitoring, observability |
 | IAM scopé + gitleaks + pre-commit | Posture sécurité cloud | Cloud security, least privilege |
-| ip-api + react-leaflet (carte) | Visualisation géospatiale | GeoIP, dataviz |
+| DB-IP Lite (MMDB) + react-leaflet (carte) | Visualisation géospatiale | GeoIP, dataviz |
 | Jointure NVD×KEV (Mean-Time-to-KEV) | Modélisation analytique, cross-source join | Data modeling, analytics engineering |
 | Webhook interne + table DB | Intégration systèmes, API interne | System integration |
 | tenacity (retry) + cache local | Résilience pipeline | Fault tolerance, idempotency |
@@ -154,8 +154,10 @@ Cloud) :
 ## Attribution des sources
 
 - **abuse.ch** (FeodoTracker, URLhaus, ThreatFox) : *"Data kindly provided by abuse.ch"*.
-- **ip-api.com** : usage gratuit non-commercial ; endpoint batch en HTTP uniquement sur le tier
-  gratuit (HTTPS = tier payant) — posture assumée, ce projet est un portfolio non-commercial.
+- **[IP Geolocation by DB-IP](https://db-ip.com)** : bases DB-IP Lite « City » et « ASN », licence
+  CC BY 4.0. Téléchargées à chaque run (mois en cours, sinon précédent) puis lues sur place : aucune
+  clé, aucune adresse IP envoyée à un tiers. La licence demande ce lien sur les pages qui affichent
+  les résultats (PDF, page web du rapport et site).
 - **CartoDB** (tuiles `dark_all`, utilisées côté carte frontend) : *"© CartoDB"*.
 - **NVD / CISA KEV** : données publiques (domaine public US), pas de restriction de réutilisation.
 - **HaveIBeenPwned** : source primaire de la section "Breaches This Week" (nouvelles brèches de
