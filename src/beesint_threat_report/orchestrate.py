@@ -74,7 +74,7 @@ from beesint_threat_report.validate.schemas import (
     validate_batch,
 )
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("beesint_threat_report.orchestrate")  # __name__ vaut "__main__" avec python -m
 T = TypeVar("T")
 
 _CVE_EMPTY_SCHEMA = {
