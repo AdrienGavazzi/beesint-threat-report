@@ -6,8 +6,11 @@ import json
 import logging
 import os
 import time
+from collections import Counter
+from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TypeVar
 from uuid import uuid4
 
 import httpx
@@ -72,6 +75,7 @@ from beesint_threat_report.validate.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 _CVE_EMPTY_SCHEMA = {
     "cve_id": pl.Utf8,
@@ -314,6 +318,26 @@ async def _run_feodo_source(
         return pl.DataFrame(schema=_FEODO_EMPTY_SCHEMA), "failed"
 
 
+def _process_urlhaus(
+    raw: list[dict],
+    settings: Settings,
+    run_id: str,
+    manifest: dict | None,
+    base_path: str,
+    storage_options: dict | None,
+) -> tuple[pl.DataFrame, str]:
+    logger.info("urlhaus: statuts reçus %s", dict(Counter(item.get("url_status") for item in raw)))
+    valid, rejected = validate_batch(raw, UrlhausEntry, source="urlhaus", run_id=run_id)
+    status = _write_quarantine(base_path, storage_options, "urlhaus", run_id, rejected, len(valid))
+    deduped = dedup.dedup_urlhaus(valid)
+    df = _records_to_frame(deduped, _URLHAUS_EMPTY_SCHEMA)
+    if df.height:
+        df = validate_urlhaus_frame(df.with_columns(pl.lit(None, dtype=pl.Boolean).alias("is_new")))
+        previous = diffing.load_previous_snapshot(manifest, "urlhaus", settings)
+        df = diffing.diff_snapshots(df, previous, "url")
+    return df, status
+
+
 async def _run_urlhaus_source(
     client: httpx.AsyncClient,
     settings: Settings,
@@ -332,15 +356,9 @@ async def _run_urlhaus_source(
             settings.cache_dir,
             settings.force_refresh,
         )
-        valid, rejected = validate_batch(raw, UrlhausEntry, source="urlhaus", run_id=run_id)
-        status = _write_quarantine(base_path, storage_options, "urlhaus", run_id, rejected, len(valid))
-        deduped = dedup.dedup_urlhaus(valid)
-        df = _records_to_frame(deduped, _URLHAUS_EMPTY_SCHEMA)
-        if df.height:
-            df = validate_urlhaus_frame(df.with_columns(pl.lit(None, dtype=pl.Boolean).alias("is_new")))
-            previous = diffing.load_previous_snapshot(manifest, "urlhaus", settings)
-            df = diffing.diff_snapshots(df, previous, "url")
-        return df, status
+        # Des centaines de milliers de lignes : dans un fil à part, sinon la boucle asynchrone est
+        # bloquée et les requêtes des autres sources expirent.
+        return await asyncio.to_thread(_process_urlhaus, raw, settings, run_id, manifest, base_path, storage_options)
     except urlhaus.UrlhausError as exc:
         logger.error("urlhaus: échec de la source (%s), run continue en dégradé", exc)
         return pl.DataFrame(schema=_URLHAUS_EMPTY_SCHEMA), f"failed:{exc}"
@@ -856,6 +874,15 @@ def _alert_failed_sources(sources_status: dict[str, str]) -> None:
         logger.debug("alerte Sentry non envoyée", exc_info=True)
 
 
+async def _timed(name: str, step: Awaitable[T]) -> T:
+    """Note la durée de chaque source : sans elle, un run lent ne dit pas laquelle traîne."""
+    start = time.monotonic()
+    try:
+        return await step
+    finally:
+        logger.info("%s: %.0fs", name, time.monotonic() - start)
+
+
 async def _run_geoloc(client: httpx.AsyncClient, settings: Settings, ip_frame: pl.DataFrame) -> tuple[dict, str]:
     """Géolocalisation du top _ASN_BREAKDOWN_TOP_N (contient le top 10 affiché)."""
     if not ip_frame.height:
@@ -869,7 +896,8 @@ async def _run_geoloc(client: httpx.AsyncClient, settings: Settings, ip_frame: p
             settings.cache_dir,
             settings.force_refresh,
         )
-        return (raw[0] if raw else {}), "ok"
+        geo = raw[0] if raw else {}
+        return geo, "ok" if geo else "failed"
     except Exception as exc:
         logger.warning("geoloc: échec, pays non renseignés (%s)", type(exc).__name__)
         return {}, "failed"
@@ -931,14 +959,14 @@ async def run(force_refresh: bool = False, notify_subscribers: bool = False) -> 
             (hibp_entries, hibp_status),
             (ransomware_posts_week, ransomware_posts_history, ransomware_groups, ransomware_live_status),
         ) = await asyncio.gather(
-            _run_nvd_source(*window_args),
-            _run_kev_source(*window_args),
-            _run_feodo_source(*snapshot_args),
-            _run_urlhaus_source(*snapshot_args),
-            _run_threatfox_source(*observed_args),
-            _run_openphish_source(*observed_args),
-            _run_hibp_source(*window_args),
-            _run_ransomware_live_source(*window_args),
+            _timed("nvd", _run_nvd_source(*window_args)),
+            _timed("kev", _run_kev_source(*window_args)),
+            _timed("feodo", _run_feodo_source(*snapshot_args)),
+            _timed("urlhaus", _run_urlhaus_source(*snapshot_args)),
+            _timed("threatfox", _run_threatfox_source(*observed_args)),
+            _timed("openphish", _run_openphish_source(*observed_args)),
+            _timed("hibp", _run_hibp_source(*window_args)),
+            _timed("ransomware_live", _run_ransomware_live_source(*window_args)),
         )
         for name, status in (
             ("nvd", nvd_status),

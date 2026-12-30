@@ -46,7 +46,7 @@ async def enrich_ips_geoloc(
         try:
             data = await _fetch_batch(client, batch_url, ips)
         except (httpx.TransportError, httpx.HTTPStatusError) as exc:
-            logger.warning("geoloc: lot %s omis après échec définitif (%s)", idx, exc)
+            logger.warning("geoloc: lot %s omis après échec définitif (%s %s)", idx, type(exc).__name__, exc)
             continue
 
         for entry in data:
